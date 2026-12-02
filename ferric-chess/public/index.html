@@ -31,6 +31,8 @@
       <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
       <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+      <symbol id="i-focus" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></symbol>
+      <symbol id="i-focus-exit" viewBox="0 0 24 24"><path d="M3 8h5V3m13 5h-5V3M8 21v-5H3m13 5v-5h5"/></symbol>
     </defs>
   </svg>
 
@@ -47,6 +49,9 @@
       <span id="engine-online-text">Connecting to Stockfish</span>
     </div>
     <div class="header-actions">
+      <button class="focus-toggle" id="focus-button" type="button" aria-label="Enter focus mode" aria-pressed="false" title="Enter focus mode (Z)">
+        <svg class="icon"><use href="#i-focus"/></svg><span class="focus-label">Focus mode</span><span class="keycap">Z</span>
+      </button>
       <button class="icon-button" id="sound-button" type="button" aria-label="Mute sound" title="Toggle sound">
         <svg class="icon"><use href="#i-volume"/></svg>
       </button>
@@ -239,7 +244,7 @@
         <div><strong>Review</strong><span>Click any move, or use the arrows, to revisit a position.</span></div>
         <div><strong>Export</strong><span>Copy or download your game in standard PGN format.</span></div>
       </div>
-      <div class="shortcut-list"><span><kbd>N</kbd> New game</span><span><kbd>U</kbd> Undo</span><span><kbd>F</kbd> Flip</span><span><kbd>H</kbd> Hint</span><span><kbd>←</kbd><kbd>→</kbd> Review</span></div>
+      <div class="shortcut-list"><span><kbd>N</kbd> New game</span><span><kbd>U</kbd> Undo</span><span><kbd>F</kbd> Flip</span><span><kbd>Z</kbd> Focus</span><span><kbd>H</kbd> Hint</span><span><kbd>←</kbd><kbd>→</kbd> Review</span></div>
       <button class="primary-button" data-close="help-dialog" type="button">Got it — let's play</button>
     </div>
   </dialog>

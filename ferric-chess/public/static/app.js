@@ -22,6 +22,7 @@ let busy = false;
 let thinking = false;
 let busyPurpose = "engine";
 let soundEnabled = localStorage.getItem("ferric-sound") !== "off";
+let focusMode = localStorage.getItem("ferric-focus") === "on";
 let audioContext = null;
 
 async function api(path, options = {}) {
@@ -325,6 +326,7 @@ function updateControls() {
 }
 
 async function initialize() {
+  updateFocusMode();
   updateLevelCopy();
   updateSoundButton();
   bindEvents();
@@ -683,6 +685,7 @@ function bindEvents() {
   $("copy-pgn-button").addEventListener("click", copyPgn);
   $("download-pgn-button").addEventListener("click", downloadPgn);
   $("help-button").addEventListener("click", () => $("help-dialog").showModal());
+  $("focus-button").addEventListener("click", toggleFocusMode);
   $("sound-button").addEventListener("click", () => {
     soundEnabled = !soundEnabled;
     localStorage.setItem("ferric-sound", soundEnabled ? "on" : "off");
@@ -722,16 +725,23 @@ function bindEvents() {
     });
   });
   document.addEventListener("keydown", (event) => {
-    if (!game || event.metaKey || event.ctrlKey || event.altKey || event.target.matches("input, textarea")) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.target.matches("input, textarea")) return;
     if (document.querySelector("dialog[open]")) return;
     const key = event.key.toLowerCase();
+    if (key === "z") { event.preventDefault(); toggleFocusMode(); return; }
+    if (!game) return;
     if (key === "n") { event.preventDefault(); startNewGame(); }
     else if (key === "u") { event.preventDefault(); takeBack(); }
     else if (key === "f") { event.preventDefault(); flipBoard(); }
     else if (key === "h") { event.preventDefault(); requestHint(); }
     else if (event.key === "ArrowLeft") { event.preventDefault(); reviewPrevious(); }
     else if (event.key === "ArrowRight") { event.preventDefault(); reviewNext(); }
-    else if (event.key === "Escape") { selectedSquare = null; hintMove = null; backToLive(); }
+    else if (event.key === "Escape") {
+      if (focusMode) setFocusMode(false);
+      selectedSquare = null;
+      hintMove = null;
+      backToLive();
+    }
   });
 }
 
@@ -744,6 +754,27 @@ function updateLevelCopy() {
   $("level-number").textContent = `0${index + 1} / 05`;
   range.style.setProperty("--range-progress", `${index * 25}%`);
   range.setAttribute("aria-valuetext", `${level.name}: ${level.description}`);
+}
+
+function updateFocusMode() {
+  document.body.classList.toggle("focus-mode", focusMode);
+  const button = $("focus-button");
+  const label = focusMode ? "Exit focus" : "Focus mode";
+  button.innerHTML = `<svg class="icon"><use href="#i-${focusMode ? "focus-exit" : "focus"}"/></svg><span class="focus-label">${label}</span><span class="keycap">Z</span>`;
+  button.setAttribute("aria-pressed", String(focusMode));
+  button.setAttribute("aria-label", focusMode ? "Exit focus mode" : "Enter focus mode");
+  button.title = focusMode ? "Exit focus mode (Z or Esc)" : "Enter focus mode (Z)";
+}
+
+function setFocusMode(enabled) {
+  focusMode = enabled;
+  updateFocusMode();
+  try { localStorage.setItem("ferric-focus", focusMode ? "on" : "off"); } catch (_) { /* Storage is optional. */ }
+  showToast(focusMode ? "Focus mode on. Press Z or Esc to exit." : "Focus mode off.");
+}
+
+function toggleFocusMode() {
+  setFocusMode(!focusMode);
 }
 
 function updateSoundButton() {

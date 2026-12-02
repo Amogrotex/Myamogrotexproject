@@ -15,7 +15,9 @@ A complete, playable chess application with a **Rust backend** and a real **Stoc
 - Move history with position review and keyboard navigation
 - Captured pieces and material score
 - Copy or download standard PGN
-- Responsive desktop and mobile interface
+- Responsive desktop and mobile interface with bold typography
+- High-contrast white-and-black board with the requested Neo pieces
+- Distraction-free focus mode that centers the board and remembers your preference
 - Optional synthesized move sounds; no audio assets required
 
 ## Requirements
@@ -79,9 +81,10 @@ Tests cover initial move generation, illegal move rejection, SAN, fool's mate, c
 | `N` | Start a new game with the selected settings |
 | `U` | Take back your last decision |
 | `F` | Flip the board |
+| `Z` | Toggle focus mode |
 | `H` | Ask Stockfish for a hint |
 | `←` / `→` | Review previous / next positions |
-| `Esc` | Clear selection or leave review mode |
+| `Esc` | Exit focus mode, clear selection, or leave review mode |
 
 ## API
 
