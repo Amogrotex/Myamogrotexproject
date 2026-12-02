@@ -16,7 +16,7 @@ A complete, playable chess application with a **Rust backend** and a real **Stoc
 - Captured pieces and material score
 - Copy or download standard PGN
 - Responsive desktop and mobile interface with bold typography
-- High-contrast white-and-black board with the requested Neo pieces
+- Green (`#739552`) and cream (`#ebecd0`) board with the requested Neo pieces
 - Distraction-free focus mode that centers the board and remembers your preference
 - Optional synthesized move sounds; no audio assets required
 
