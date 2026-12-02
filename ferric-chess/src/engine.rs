@@ -100,8 +100,13 @@ impl Stockfish {
         self.search(fen, level.skill(), level.movetime_ms()).await
     }
 
+    /// Runs a full-strength, time-bounded search for hints and fast analysis.
+    pub async fn analyze(&mut self, fen: &str) -> Result<EngineMove, EngineError> {
+        self.search(fen, 20, 400).await
+    }
+
     pub async fn hint(&mut self, fen: &str) -> Result<EngineMove, EngineError> {
-        self.search(fen, 20, 650).await
+        self.analyze(fen).await
     }
 
     async fn search(

@@ -17,6 +17,7 @@
       <symbol id="i-undo" viewBox="0 0 24 24"><path d="m9 7-5 5 5 5M5 12h8a6 6 0 0 1 6 6"/></symbol>
       <symbol id="i-flip" viewBox="0 0 24 24"><path d="m7 4-3 3 3 3M4 7h13a3 3 0 0 1 3 3v1M17 20l3-3-3-3m3 3H7a3 3 0 0 1-3-3v-1"/></symbol>
       <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6m-5 3h4m3-11a5 5 0 1 0-8.6 3.45c.85.9 1.35 1.9 1.5 2.55h4.2c.15-.65.65-1.65 1.5-2.55A4.96 4.96 0 0 0 17 10Z"/></symbol>
+      <symbol id="i-analyze" viewBox="0 0 24 24"><path d="M4 19V5m0 14h16M7 15l4-4 3 2 5-7"/></symbol>
       <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4m0 1h11l-2 4 2 4H5"/></symbol>
       <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Zm4 4a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/></symbol>
       <symbol id="i-muted" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Zm5 4 5 6m0-6-5 6"/></symbol>
@@ -175,6 +176,9 @@
         <button class="action-button" id="hint-button" type="button">
           <svg class="icon"><use href="#i-bulb"/></svg><span>Hint</span><span class="keycap">H</span>
         </button>
+        <button class="action-button analyze-action" id="analyze-button" type="button" aria-label="Fast analyze" title="Fast analyze (A)">
+          <svg class="icon"><use href="#i-analyze"/></svg><span>Analyze</span><span class="keycap">A</span>
+        </button>
         <button class="action-button danger-action" id="resign-button" type="button">
           <svg class="icon"><use href="#i-flag"/></svg><span>Resign</span>
         </button>
@@ -241,10 +245,12 @@
       <div class="help-grid">
         <div><strong>Take back</strong><span>Undo your last decision and Stockfish's reply.</span></div>
         <div><strong>Hint</strong><span>Ask Stockfish for a strong move in the current position.</span></div>
+        <div><strong>Premove</strong><span>Choose your next move during Stockfish's turn. It plays automatically if still legal; promotions use a queen.</span></div>
+        <div><strong>Fast analyze</strong><span>Get a quick evaluation and best move. Repeated positions use the optimized cache.</span></div>
         <div><strong>Review</strong><span>Click any move, or use the arrows, to revisit a position.</span></div>
         <div><strong>Export</strong><span>Copy or download your game in standard PGN format.</span></div>
       </div>
-      <div class="shortcut-list"><span><kbd>N</kbd> New game</span><span><kbd>U</kbd> Undo</span><span><kbd>F</kbd> Flip</span><span><kbd>Z</kbd> Focus</span><span><kbd>H</kbd> Hint</span><span><kbd>←</kbd><kbd>→</kbd> Review</span></div>
+      <div class="shortcut-list"><span><kbd>N</kbd> New game</span><span><kbd>U</kbd> Undo</span><span><kbd>F</kbd> Flip</span><span><kbd>Z</kbd> Focus</span><span><kbd>H</kbd> Hint</span><span><kbd>A</kbd> Analyze</span><span><kbd>←</kbd><kbd>→</kbd> Review</span></div>
       <button class="primary-button" data-close="help-dialog" type="button">Got it — let's play</button>
     </div>
   </dialog>

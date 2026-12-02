@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, sync::Arc};
+use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Instant};
 
 use axum::{
     extract::State,
@@ -8,7 +8,7 @@ use axum::{
     Json, Router,
 };
 use ferric_chess::{
-    engine::{EngineError, Stockfish},
+    engine::{EngineError, EngineMove, Stockfish},
     game::{Game, GameError, GameView, Level},
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,24 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 struct Session {
     game: Game,
     engine: Stockfish,
+    analysis_cache: HashMap<String, EngineMove>,
+}
+
+impl Session {
+    async fn cached_analysis(&mut self, fen: &str) -> Result<(EngineMove, bool), EngineError> {
+        if let Some(result) = self.analysis_cache.get(fen) {
+            return Ok((result.clone(), true));
+        }
+
+        let result = self.engine.analyze(fen).await?;
+        if self.analysis_cache.len() >= 64 {
+            if let Some(oldest_key) = self.analysis_cache.keys().next().cloned() {
+                self.analysis_cache.remove(&oldest_key);
+            }
+        }
+        self.analysis_cache.insert(fen.to_owned(), result.clone());
+        Ok((result, false))
+    }
 }
 
 type SharedState = Arc<Mutex<Session>>;
@@ -36,7 +54,7 @@ struct MoveRequest {
 }
 
 #[derive(Debug, Serialize)]
-struct HintResponse {
+struct AnalysisResponse {
     uci: String,
     san: String,
     from: String,
@@ -44,6 +62,8 @@ struct HintResponse {
     cp: i32,
     mate: Option<i32>,
     depth: u8,
+    cached: bool,
+    elapsed_ms: u64,
 }
 
 #[derive(Debug)]
@@ -104,6 +124,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let session = Session {
         game: Game::new(Color::White, Level::Casual),
         engine,
+        analysis_cache: HashMap::new(),
     };
     let state = Arc::new(Mutex::new(session));
 
@@ -113,7 +134,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/new", post(new_game))
         .route("/api/move", post(make_move))
         .route("/api/engine", post(engine_move))
-        .route("/api/hint", post(hint))
+        .route("/api/hint", post(analyze))
+        .route("/api/analyze", post(analyze))
         .route("/api/undo", post(undo))
         .route("/api/resign", post(resign))
         .route("/api/pgn", get(download_pgn))
@@ -197,33 +219,44 @@ async fn engine_move(State(state): State<SharedState>) -> ApiResult<Json<GameVie
     Ok(Json(session.game.view(&session.engine.name)))
 }
 
-async fn hint(State(state): State<SharedState>) -> ApiResult<Json<HintResponse>> {
+async fn analyze(State(state): State<SharedState>) -> ApiResult<Json<AnalysisResponse>> {
     let mut session = state.lock().await;
     if !session.game.is_active() {
         return Err(GameError::GameOver.into());
     }
     if session.game.current().turn() != session.game.human_color {
-        return Err(GameError::WrongTurn.into());
+        return Err(ApiError::bad_request(
+            "Fast analysis is available on your turn.",
+        ));
     }
 
     let fen = session.game.fen();
-    let hint = session.engine.hint(&fen).await?;
+    let turn = session.game.current().turn();
+    let started = Instant::now();
+    let (result, cached) = session.cached_analysis(&fen).await?;
     let position = session.game.current();
-    let parsed = shakmaty::uci::UciMove::from_ascii(hint.uci.as_bytes())
+    let parsed = shakmaty::uci::UciMove::from_ascii(result.uci.as_bytes())
         .map_err(|_| GameError::InvalidMove)?;
     let mv = parsed
         .to_move(position)
         .map_err(|_| GameError::IllegalMove)?;
     let san = shakmaty::san::SanPlus::from_move(position.clone(), &mv).to_string();
+    let (cp, mate) = if turn == Color::Black {
+        (-result.cp, result.mate.map(|value| -value))
+    } else {
+        (result.cp, result.mate)
+    };
 
-    Ok(Json(HintResponse {
-        from: hint.uci.get(0..2).unwrap_or_default().to_owned(),
-        to: hint.uci.get(2..4).unwrap_or_default().to_owned(),
-        uci: hint.uci,
+    Ok(Json(AnalysisResponse {
+        from: result.uci.get(0..2).unwrap_or_default().to_owned(),
+        to: result.uci.get(2..4).unwrap_or_default().to_owned(),
+        uci: result.uci,
         san,
-        cp: hint.cp,
-        mate: hint.mate,
-        depth: hint.depth,
+        cp,
+        mate,
+        depth: result.depth,
+        cached,
+        elapsed_ms: started.elapsed().as_millis() as u64,
     }))
 }
 

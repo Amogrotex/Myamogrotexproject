@@ -121,16 +121,17 @@ async fn dispatch(request: Request) -> Response<String> {
             })
             .await
         }
-        "hint" if method == Method::POST => {
+        "hint" | "analyze" if method == Method::POST => {
             require_game_async(input.game, |game| async move {
                 if !game.is_active() || game.current().turn() != game.human_color {
-                    return bad_request("Hints are available on your turn.");
+                    return bad_request("Analysis and hints are available on your turn.");
                 }
+                let started = std::time::Instant::now();
                 let mut engine = match serverless_engine::spawn().await {
                     Ok(engine) => engine,
                     Err(error) => return server_error(error.to_string()),
                 };
-                let hint = match engine.hint(&game.fen()).await {
+                let hint = match engine.analyze(&game.fen()).await {
                     Ok(hint) => hint,
                     Err(error) => return server_error(error.to_string()),
                 };
@@ -144,6 +145,11 @@ async fn dispatch(request: Request) -> Response<String> {
                     Err(_) => return server_error("Stockfish returned an illegal hint."),
                 };
                 let san = SanPlus::from_move(position.clone(), &mv).to_string();
+                let (cp, mate) = if position.turn() == Color::Black {
+                    (-hint.cp, hint.mate.map(|value| -value))
+                } else {
+                    (hint.cp, hint.mate)
+                };
                 let from = hint.uci.get(0..2).unwrap_or_default().to_owned();
                 let to = hint.uci.get(2..4).unwrap_or_default().to_owned();
                 json_response(
@@ -153,9 +159,11 @@ async fn dispatch(request: Request) -> Response<String> {
                         "san": san,
                         "from": from,
                         "to": to,
-                        "cp": hint.cp,
-                        "mate": hint.mate,
+                        "cp": cp,
+                        "mate": mate,
                         "depth": hint.depth,
+                        "cached": false,
+                        "elapsed_ms": started.elapsed().as_millis() as u64,
                     }),
                 )
             })
@@ -193,10 +201,12 @@ async fn dispatch(request: Request) -> Response<String> {
                 .body(pgn)
                 .expect("valid PGN response")
         }
-        "state" | "new" | "move" | "engine" | "hint" | "undo" | "resign" | "pgn" => json_response(
-            StatusCode::METHOD_NOT_ALLOWED,
-            json!({"error": "Method not allowed."}),
-        ),
+        "state" | "new" | "move" | "engine" | "hint" | "analyze" | "undo" | "resign" | "pgn" => {
+            json_response(
+                StatusCode::METHOD_NOT_ALLOWED,
+                json!({"error": "Method not allowed."}),
+            )
+        }
         _ => json_response(
             StatusCode::NOT_FOUND,
             json!({"error": "Unknown API action."}),

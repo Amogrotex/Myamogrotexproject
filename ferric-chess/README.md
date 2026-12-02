@@ -11,6 +11,9 @@ A complete, playable chess application with a **Rust backend** and a real **Stoc
 - Click/tap and drag-and-drop movement with legal destination hints
 - Stockfish evaluation, mate scores, and search depth
 - Engine-powered move hints
+- Fast, time-bounded analysis with best-move highlighting and bounded server/client caches
+- One-queue premove with click/drag support, legal revalidation, and automatic queen promotion
+- Short, reduced-motion-aware piece movement animations
 - Full-turn takebacks and board flipping
 - Move history with position review and keyboard navigation
 - Captured pieces and material score
@@ -83,8 +86,11 @@ Tests cover initial move generation, illegal move rejection, SAN, fool's mate, c
 | `F` | Flip the board |
 | `Z` | Toggle focus mode |
 | `H` | Ask Stockfish for a hint |
+| `A` | Run fast analysis on the current position |
 | `←` / `→` | Review previous / next positions |
-| `Esc` | Exit focus mode, clear selection, or leave review mode |
+| `Esc` | Cancel a premove, exit focus mode, clear selection, or leave review mode |
+
+During Stockfish's turn, click or drag one of your pieces and choose a destination to queue a premove. Right-click the board or press `Esc` to cancel it. The move is checked against the new legal position before it plays; an invalid premove is discarded, and a premoved pawn promotes to a queen.
 
 ## API
 
@@ -95,6 +101,7 @@ Tests cover initial move generation, illegal move rejection, SAN, fool's mate, c
 | `POST` | `/api/move` | Play a human move: `{ "uci": "e2e4" }` |
 | `POST` | `/api/engine` | Ask Stockfish to play the engine's turn |
 | `POST` | `/api/hint` | Analyze the human's current position |
+| `POST` | `/api/analyze` | Fast evaluation, best move, timing, and cache status |
 | `POST` | `/api/undo` | Return to the last human decision |
 | `POST` | `/api/resign` | Resign the current game |
 | `GET` | `/api/pgn` | Download the game as PGN |

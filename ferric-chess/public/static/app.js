@@ -17,6 +17,10 @@ let selectedColor = "white";
 let selectedSquare = null;
 let reviewPly = null;
 let hintMove = null;
+let premove = null;
+let lastAnimatedMove = null;
+let animationStartedAt = 0;
+const analysisCache = new Map();
 let pendingPromotions = [];
 let busy = false;
 let thinking = false;
@@ -46,6 +50,8 @@ function post(path, body) {
 
 function setGame(next) {
   game = next;
+  if (!game.history.length) lastAnimatedMove = null;
+  if (game.phase !== "active") premove = null;
   if (game.serverless) {
     window.FERRIC_SERVERLESS = true;
     try { localStorage.setItem("ferric-vercel-game", JSON.stringify(game)); } catch (_) { /* Storage is optional. */ }
@@ -98,6 +104,30 @@ function canInteract() {
   return game && !busy && reviewPly === null && game.phase === "active" && game.turn === game.human_color;
 }
 
+function canPremove() {
+  const engineSearchActive = !busy || (thinking && busyPurpose === "engine");
+  return game && engineSearchActive && reviewPly === null && game.phase === "active" && game.turn === game.engine_color;
+}
+
+function canMoveOrPremove() {
+  return canInteract() || canPremove();
+}
+
+function boardPoint(square) {
+  const file = square.charCodeAt(0) - 97;
+  const rank = Number(square[1]) - 1;
+  return orientation === "white" ? { row: 7 - rank, col: file } : { row: rank, col: 7 - file };
+}
+
+function moveAnimationDelta(from, to) {
+  const source = boardPoint(from);
+  const target = boardPoint(to);
+  return {
+    x: ((source.col - target.col) * 100 / 0.9).toFixed(2),
+    y: ((source.row - target.row) * 100 / 0.9).toFixed(2),
+  };
+}
+
 function isOwnPiece(piece) {
   if (!piece || !game) return false;
   return game.human_color === "white" ? piece === piece.toUpperCase() : piece === piece.toLowerCase();
@@ -117,6 +147,16 @@ function renderBoard() {
   });
   const lastMove = displayedLastMove();
   const checkSquare = reviewPly === null ? game.check_square : null;
+  const liveLastMove = reviewPly === null ? game.last_move : null;
+  const animationKey = liveLastMove ? `${game.history.length}:${liveLastMove.uci}:${game.fen}` : null;
+  const newAnimation = animationKey && animationKey !== lastAnimatedMove;
+  if (newAnimation) {
+    lastAnimatedMove = animationKey;
+    animationStartedAt = performance.now();
+  }
+  const animationIsVisible = animationKey && (newAnimation || performance.now() - animationStartedAt < 170);
+  const animateMove = animationIsVisible ? liveLastMove : null;
+  const animationDelta = animateMove ? moveAnimationDelta(animateMove.from, animateMove.to) : null;
   let html = "";
 
   for (let row = 0; row < 8; row += 1) {
@@ -133,22 +173,27 @@ function renderBoard() {
       if (destinations.get(square)) classes.push("capture");
       if (square === checkSquare) classes.push("in-check");
       if (square === hintMove?.from || square === hintMove?.to) classes.push("hint-square");
-      if (canInteract() && isOwnPiece(piece)) classes.push("own-piece");
+      if (square === premove?.from || square === premove?.to) classes.push("premove-square");
+      if (canMoveOrPremove() && isOwnPiece(piece)) classes.push("own-piece");
 
       const labels = [];
       if (col === 0) labels.push(`<span class="coord rank">${rank + 1}</span>`);
       if (row === 7) labels.push(`<span class="coord file">${String.fromCharCode(97 + file)}</span>`);
       const pieceName = piece ? `${piece === piece.toUpperCase() ? "white" : "black"} ${PIECE_NAMES[piece.toLowerCase()]}` : "empty";
       const legalLabel = destinations.has(square) ? ", legal destination" : "";
-      const draggable = canInteract() && isOwnPiece(piece) ? "true" : "false";
+      const premoveLabel = square === premove?.from || square === premove?.to ? ", premove queued" : "";
+      const draggable = canMoveOrPremove() && isOwnPiece(piece) ? "true" : "false";
+      const animatePiece = animateMove && square === animateMove.to;
+      const pieceClass = animatePiece ? "piece just-moved" : "piece";
+      const pieceStyle = animatePiece ? ` style="--move-x:${animationDelta.x}%;--move-y:${animationDelta.y}%"` : "";
       const image = piece
-        ? `<img class="piece" src="/static/pieces/${piece === piece.toUpperCase() ? "w" : "b"}${piece.toLowerCase()}.png" alt="" draggable="false">`
+        ? `<img class="${pieceClass}"${pieceStyle} src="/static/pieces/${piece === piece.toUpperCase() ? "w" : "b"}${piece.toLowerCase()}.png" alt="" draggable="false">`
         : "";
-      html += `<button type="button" role="gridcell" class="${classes.join(" ")}" data-square="${square}" draggable="${draggable}" aria-label="${square}, ${pieceName}${legalLabel}">${image}${labels.join("")}</button>`;
+      html += `<button type="button" role="gridcell" class="${classes.join(" ")}" data-square="${square}" draggable="${draggable}" aria-label="${square}, ${pieceName}${legalLabel}${premoveLabel}">${image}${labels.join("")}</button>`;
     }
   }
   $("board").innerHTML = html;
-  $("board").setAttribute("aria-label", `Chess board, ${orientation} at bottom${reviewPly !== null ? ", review mode" : ""}`);
+  $("board").setAttribute("aria-label", `Chess board, ${orientation} at bottom${reviewPly !== null ? ", review mode" : ""}${premove ? ", premove queued" : ""}`);
 }
 
 function renderGameMeta() {
@@ -173,11 +218,13 @@ function renderGameMeta() {
     humanStatus = humanWon ? "A beautiful finish" : "Every game is a lesson";
     tip = "Game complete. Start a new game or review the moves.";
   } else if (thinking) {
-    status = busyPurpose === "hint" ? "Finding an idea" : "Stockfish is thinking";
-    substatus = busyPurpose === "hint" ? "Searching the current position" : `${game.level_name} strength · depth in progress`;
-    engineStatus = busyPurpose === "hint" ? "Analyzing your position" : "Calculating the best reply";
-    humanStatus = busyPurpose === "hint" ? "A suggestion is on its way" : "Waiting for Stockfish";
-    tip = "Stockfish is searching the position…";
+    const analyzing = busyPurpose === "analyze";
+    const hinting = busyPurpose === "hint";
+    status = analyzing ? "Fast analysis" : hinting ? "Finding an idea" : "Stockfish is thinking";
+    substatus = analyzing || hinting ? "Searching the current position" : `${game.level_name} strength · depth in progress`;
+    engineStatus = analyzing ? "Running an optimized search" : hinting ? "Analyzing your position" : "Calculating the best reply";
+    humanStatus = analyzing || hinting ? "A suggestion is on its way" : "Waiting for Stockfish";
+    tip = analyzing ? "Fast analysis uses a bounded search and position cache." : "Stockfish is searching the position…";
   } else if (humanTurn && game.in_check) {
     status = "Your king is in check";
     substatus = "Find a legal move to escape check";
@@ -194,6 +241,10 @@ function renderGameMeta() {
     substatus = `Position ${reviewPly} of ${game.history.length} · return to live to play`;
     tip = "Review mode · use the left and right arrow keys to navigate.";
   }
+  if (premove && active && !reviewing) {
+    humanStatus = `Premove queued: ${premove.from} → ${premove.to}`;
+    tip = "Premove ready · right-click or press Esc to cancel.";
+  }
 
   $("game-status").textContent = status;
   $("game-substatus").textContent = substatus;
@@ -207,7 +258,8 @@ function renderGameMeta() {
   $("thinking-dots").hidden = !thinking;
   $("busy-indicator").hidden = !thinking;
   if (thinking) {
-    $("busy-indicator").innerHTML = `<span></span>${busyPurpose === "hint" ? "SEARCHING FOR A HINT" : "STOCKFISH IS THINKING"}`;
+    const busyLabel = busyPurpose === "analyze" ? "RUNNING FAST ANALYSIS" : busyPurpose === "hint" ? "SEARCHING FOR A HINT" : "STOCKFISH IS THINKING";
+    $("busy-indicator").innerHTML = `<span></span>${busyLabel}`;
   }
   $("review-banner").hidden = !reviewing;
   if (reviewing) {
@@ -318,6 +370,7 @@ function updateControls() {
   const live = reviewPly === null;
   $("undo-button").disabled = busy || !game.can_undo;
   $("hint-button").disabled = busy || !active || !live || game.turn !== game.human_color;
+  $("analyze-button").disabled = busy || !active || !live || game.turn !== game.human_color;
   $("resign-button").disabled = busy || !active || !live;
   $("flip-button").disabled = false;
   $("new-game-button").disabled = busy;
@@ -360,6 +413,7 @@ async function initialize() {
 async function startNewGame() {
   if (busy) return;
   closeDialogs();
+  clearPremove();
   busy = true;
   thinking = false;
   selectedSquare = null;
@@ -388,6 +442,7 @@ async function startNewGame() {
     thinking = false;
     render();
   }
+  await playQueuedPremove();
 }
 
 async function resumeEngine() {
@@ -407,6 +462,7 @@ async function resumeEngine() {
     thinking = false;
     render();
   }
+  await playQueuedPremove();
 }
 
 async function performMove(uci) {
@@ -436,9 +492,14 @@ async function performMove(uci) {
     selectedSquare = null;
     render();
   }
+  await playQueuedPremove();
 }
 
 function chooseDestination(from, to) {
+  if (canPremove()) {
+    queuePremove(from, to);
+    return;
+  }
   if (!canInteract()) return;
   const candidates = game.legal_moves.filter((move) => move.from === from && move.to === to);
   if (!candidates.length) {
@@ -455,6 +516,10 @@ function chooseDestination(from, to) {
 }
 
 function handleSquareClick(square) {
+  if (canPremove()) {
+    handlePremoveClick(square);
+    return;
+  }
   if (!canInteract()) return;
   const pieces = parseBoard(game.fen);
   const own = isOwnPiece(pieces[square]);
@@ -474,6 +539,78 @@ function handleSquareClick(square) {
   renderBoard();
 }
 
+function clearPremove() {
+  premove = null;
+}
+
+function cancelPremove(announce = false) {
+  if (!premove) return;
+  clearPremove();
+  selectedSquare = null;
+  render();
+  if (announce) showToast("Premove cancelled.");
+}
+
+function queuePremove(from, to) {
+  const pieces = parseBoard(game.fen);
+  if (!isOwnPiece(pieces[from]) || from === to) return;
+  if (isOwnPiece(pieces[to])) {
+    selectedSquare = to;
+    render();
+    return;
+  }
+  premove = { from, to };
+  selectedSquare = null;
+  hintMove = null;
+  render();
+  playTone(360, 0.035);
+  showToast(`Premove set: ${from} → ${to}`);
+}
+
+function handlePremoveClick(square) {
+  const pieces = parseBoard(game.fen);
+  if (premove) {
+    const clickedQueuedMove = square === premove.from || square === premove.to;
+    clearPremove();
+    selectedSquare = null;
+    if (clickedQueuedMove) {
+      render();
+      return;
+    }
+  }
+
+  const own = isOwnPiece(pieces[square]);
+  hintMove = null;
+  if (!selectedSquare) {
+    if (own) selectedSquare = square;
+  } else if (selectedSquare === square) {
+    selectedSquare = null;
+  } else if (own) {
+    selectedSquare = square;
+  } else {
+    queuePremove(selectedSquare, square);
+    return;
+  }
+  render();
+}
+
+async function playQueuedPremove() {
+  if (!premove || !canInteract()) return;
+  const queued = premove;
+  premove = null;
+  const candidates = game.legal_moves.filter((move) => move.from === queued.from && move.to === queued.to);
+  if (!candidates.length) {
+    render();
+    showToast("Premove cancelled — it is no longer legal.", true);
+    playTone(150, 0.06);
+    return;
+  }
+
+  const move = candidates.find((candidate) => candidate.promotion === "q") || candidates[0];
+  showToast(`Playing premove: ${queued.from} → ${queued.to}${move.promotion ? " · auto-queen" : ""}`);
+  await performMove(move.uci);
+}
+
 function showPromotionChoices() {
   const prefix = game.human_color === "white" ? "w" : "b";
   const order = ["q", "r", "b", "n"];
@@ -486,6 +623,7 @@ function showPromotionChoices() {
 
 async function takeBack() {
   if (busy || !game?.can_undo) return;
+  clearPremove();
   busy = true;
   selectedSquare = null;
   hintMove = null;
@@ -526,6 +664,40 @@ async function requestHint() {
   }
 }
 
+async function requestAnalysis() {
+  if (!canInteract() || game.turn !== game.human_color) return;
+  const cacheKey = game.fen;
+  const cached = analysisCache.get(cacheKey);
+  busy = true;
+  thinking = true;
+  busyPurpose = "analyze";
+  selectedSquare = null;
+  hintMove = null;
+  clearPremove();
+  render();
+  try {
+    let result;
+    if (cached) {
+      result = { ...cached, cached: true, elapsed_ms: 0 };
+    } else {
+      result = await post("/api/analyze");
+      if (analysisCache.size >= 32) analysisCache.delete(analysisCache.keys().next().value);
+      analysisCache.set(cacheKey, { ...result });
+    }
+    hintMove = { from: result.from, to: result.to };
+    game.evaluation = { cp: result.cp, mate: result.mate, depth: result.depth };
+    const timing = result.cached ? "cached" : `${result.elapsed_ms} ms`;
+    showToast(`Fast analysis: ${longEvaluation(result)} · best ${result.san} · depth ${result.depth} · ${timing}`);
+    playTone(540, 0.06);
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    busy = false;
+    thinking = false;
+    render();
+  }
+}
+
 function flipBoard() {
   if (!game) return;
   orientation = orientation === "white" ? "black" : "white";
@@ -534,6 +706,7 @@ function flipBoard() {
 
 function reviewPrevious() {
   if (!game?.history.length || busy) return;
+  clearPremove();
   reviewPly = reviewPly === null ? game.history.length - 1 : Math.max(0, reviewPly - 1);
   selectedSquare = null;
   hintMove = null;
@@ -555,6 +728,7 @@ function backToLive() {
 
 async function resignGame() {
   if (busy || game.phase !== "active") return;
+  clearPremove();
   $("resign-dialog").close();
   busy = true;
   try {
@@ -631,13 +805,19 @@ function bindEvents() {
     const square = event.target.closest(".square")?.dataset.square;
     if (square) handleSquareClick(square);
   });
+  $("board").addEventListener("contextmenu", (event) => {
+    if (!premove) return;
+    event.preventDefault();
+    cancelPremove(true);
+  });
   $("board").addEventListener("dragstart", (event) => {
     const button = event.target.closest(".square");
-    if (!button || !canInteract() || button.getAttribute("draggable") !== "true") {
+    if (!button || !canMoveOrPremove() || button.getAttribute("draggable") !== "true") {
       event.preventDefault();
       return;
     }
     const square = button.dataset.square;
+    clearPremove();
     selectedSquare = square;
     hintMove = null;
     button.classList.add("dragging", "selected");
@@ -648,8 +828,8 @@ function bindEvents() {
   });
   $("board").addEventListener("dragover", (event) => {
     const target = event.target.closest(".square")?.dataset.square;
-    if (!target || !selectedSquare || !canInteract()) return;
-    if (game.legal_moves.some((move) => move.from === selectedSquare && move.to === target)) {
+    if (!target || !selectedSquare || !canMoveOrPremove()) return;
+    if (canPremove() || game.legal_moves.some((move) => move.from === selectedSquare && move.to === target)) {
       event.preventDefault();
       event.dataTransfer.dropEffect = "move";
     }
@@ -679,6 +859,7 @@ function bindEvents() {
   $("new-game-button").addEventListener("click", startNewGame);
   $("undo-button").addEventListener("click", takeBack);
   $("hint-button").addEventListener("click", requestHint);
+  $("analyze-button").addEventListener("click", requestAnalysis);
   $("flip-button").addEventListener("click", flipBoard);
   $("resign-button").addEventListener("click", () => $("resign-dialog").showModal());
   $("confirm-resign").addEventListener("click", resignGame);
@@ -734,9 +915,11 @@ function bindEvents() {
     else if (key === "u") { event.preventDefault(); takeBack(); }
     else if (key === "f") { event.preventDefault(); flipBoard(); }
     else if (key === "h") { event.preventDefault(); requestHint(); }
+    else if (key === "a") { event.preventDefault(); requestAnalysis(); }
     else if (event.key === "ArrowLeft") { event.preventDefault(); reviewPrevious(); }
     else if (event.key === "ArrowRight") { event.preventDefault(); reviewNext(); }
     else if (event.key === "Escape") {
+      if (premove) { event.preventDefault(); cancelPremove(true); return; }
       if (focusMode) setFocusMode(false);
       selectedSquare = null;
       hintMove = null;
