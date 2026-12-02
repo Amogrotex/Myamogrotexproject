@@ -1,9 +1,11 @@
-# Chess piece artwork
+# Neo chess piece artwork
 
-The twelve standard chess-piece SVG files in this directory are from the **Kaneo** set by **Kadagaden (Ka-hu)**. Kaneo was designed as an openly licensed piece set inspired by Chess.com's Neo pieces; these are not the proprietary Chess.com assets.
+The twelve standard chess-piece PNG files in this directory are the unmodified **Neo** assets from **joshkat/lichess-neo-pieces**, specifically its `chess_pieces` directory.
 
-Source: https://github.com/Kadagaden/chess-pieces/tree/master/chess_kaneo
+Source: https://github.com/joshkat/lichess-neo-pieces/tree/main/chess_pieces
 
-The original artwork is available under the **Creative Commons Attribution 4.0 International license (CC BY 4.0)**: https://creativecommons.org/licenses/by/4.0/
+Upstream snapshot: https://github.com/joshkat/lichess-neo-pieces/tree/2f87871b05f4df3dc526a0a402b906254fe23d4c
 
-A copy of the license is included as `LICENSE-KANEO.txt`. The SVG artwork is unmodified; the files are only copied into this directory and served locally. Ferric makes no external artwork requests at runtime.
+The source images are 150×150 indexed-color PNGs. Their original lowercase filenames are retained, and the files are served locally so Ferric makes no external artwork requests at runtime.
+
+The upstream repository describes these as the Neo theme from Chess.com and does not include a separate license file. No new license or ownership of the artwork is asserted here; the artwork remains subject to its original rights.

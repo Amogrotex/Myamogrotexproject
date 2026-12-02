@@ -141,7 +141,7 @@ function renderBoard() {
       const legalLabel = destinations.has(square) ? ", legal destination" : "";
       const draggable = canInteract() && isOwnPiece(piece) ? "true" : "false";
       const image = piece
-        ? `<img class="piece" src="/static/pieces/${piece === piece.toUpperCase() ? "w" : "b"}${piece.toUpperCase()}.svg" alt="" draggable="false">`
+        ? `<img class="piece" src="/static/pieces/${piece === piece.toUpperCase() ? "w" : "b"}${piece.toLowerCase()}.png" alt="" draggable="false">`
         : "";
       html += `<button type="button" role="gridcell" class="${classes.join(" ")}" data-square="${square}" draggable="${draggable}" aria-label="${square}, ${pieceName}${legalLabel}">${image}${labels.join("")}</button>`;
     }
@@ -252,7 +252,7 @@ function renderHistory() {
   const list = $("move-list");
   $("move-count").textContent = game.history.length;
   if (!game.history.length) {
-    list.innerHTML = `<div class="empty-history" id="empty-history"><img src="/static/pieces/wN.svg" alt=""><strong>Every game tells a story.</strong><span>Your moves will appear here.</span></div>`;
+    list.innerHTML = `<div class="empty-history" id="empty-history"><img src="/static/pieces/wn.png" alt=""><strong>Every game tells a story.</strong><span>Your moves will appear here.</span></div>`;
   } else {
     let html = "";
     for (let index = 0; index < game.history.length; index += 2) {
@@ -309,7 +309,7 @@ function missingPieces(color, counts, initial) {
 
 function capturedImages(roles, capturedColor) {
   const prefix = capturedColor === "white" ? "w" : "b";
-  return roles.map((role) => `<img src="/static/pieces/${prefix}${role.toUpperCase()}.svg" alt="${capturedColor} ${PIECE_NAMES[role]}" title="${capturedColor} ${PIECE_NAMES[role]}">`).join("");
+  return roles.map((role) => `<img src="/static/pieces/${prefix}${role}.png" alt="${capturedColor} ${PIECE_NAMES[role]}" title="${capturedColor} ${PIECE_NAMES[role]}">`).join("");
 }
 
 function updateControls() {
@@ -350,7 +350,7 @@ async function initialize() {
   } catch (error) {
     $("engine-online").className = "engine-online error";
     $("engine-online-text").textContent = "Engine unavailable";
-    $("board-loading").innerHTML = `<span class="loader-knight"><img src="/static/pieces/wN.svg" alt=""></span><strong>Could not connect to the game</strong><span>${escapeHtml(error.message)}</span>`;
+    $("board-loading").innerHTML = `<span class="loader-knight"><img src="/static/pieces/wn.png" alt=""></span><strong>Could not connect to the game</strong><span>${escapeHtml(error.message)}</span>`;
     showToast(error.message, true);
   }
 }
@@ -477,7 +477,7 @@ function showPromotionChoices() {
   const order = ["q", "r", "b", "n"];
   $("promotion-options").innerHTML = order.map((role) => {
     const move = pendingPromotions.find((candidate) => candidate.promotion === role);
-    return `<button class="promotion-option" data-uci="${move?.uci || ""}" type="button" aria-label="Promote to ${PIECE_NAMES[role]}"><img src="/static/pieces/${prefix}${role.toUpperCase()}.svg" alt="${PIECE_NAMES[role]}"></button>`;
+    return `<button class="promotion-option" data-uci="${move?.uci || ""}" type="button" aria-label="Promote to ${PIECE_NAMES[role]}"><img src="/static/pieces/${prefix}${role}.png" alt="${PIECE_NAMES[role]}"></button>`;
   }).join("");
   $("promotion-dialog").showModal();
 }
