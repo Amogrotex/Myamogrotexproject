@@ -126,4 +126,4 @@ No GitHub personal access token or Cloudflare account token is stored in the wor
 
 ## License and acknowledgements
 
-Application code is available under the MIT License. Chess rules are provided by shakmaty; engine analysis by Stockfish (GPL-3.0). The cburnett vector piece artwork is by Colin M.L. Burnett, distributed through Lichess under CC BY-SA 3.0. See `static/pieces/README.md` for artwork attribution.
+Application code is available under the MIT License. Chess rules are provided by shakmaty; engine analysis by Stockfish (GPL-3.0). The Neo-style **Kaneo** vector piece artwork is by Kadagaden (Ka-hu), distributed under CC BY 4.0. See `public/static/pieces/README.md` for artwork attribution and the included license.
