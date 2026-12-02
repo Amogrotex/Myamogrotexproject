@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111411">
+  <meta name="description" content="Ferric is a refined chess experience powered by Rust and Stockfish.">
+  <title>Ferric — Rust-powered chess</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <svg class="svg-defs" aria-hidden="true">
+    <defs>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path d="m9 7-5 5 5 5M5 12h8a6 6 0 0 1 6 6"/></symbol>
+      <symbol id="i-flip" viewBox="0 0 24 24"><path d="m7 4-3 3 3 3M4 7h13a3 3 0 0 1 3 3v1M17 20l3-3-3-3m3 3H7a3 3 0 0 1-3-3v-1"/></symbol>
+      <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6m-5 3h4m3-11a5 5 0 1 0-8.6 3.45c.85.9 1.35 1.9 1.5 2.55h4.2c.15-.65.65-1.65 1.5-2.55A4.96 4.96 0 0 0 17 10Z"/></symbol>
+      <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4m0 1h11l-2 4 2 4H5"/></symbol>
+      <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Zm4 4a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/></symbol>
+      <symbol id="i-muted" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Zm5 4 5 6m0-6-5 6"/></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.8 9a2.3 2.3 0 1 1 3.45 2c-.75.46-1.25 1-1.25 2m0 3h.01"/></symbol>
+      <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v3m6-3v3M9 20v3m6-3v3M1 9h3m-3 6h3m16-6h3m-3 6h3M9 9h6v6H9z"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 19v2h16v-2"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></symbol>
+      <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+      <symbol id="i-random" viewBox="0 0 24 24"><path d="M3 7h3c5 0 7 10 12 10h3m-4-4 4 4-4 4M3 17h3c1.5 0 2.7-1 3.8-2.5M14 9.5C15.3 7.8 16.5 7 18 7h3m-4-4 4 4-4 4"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    </defs>
+  </svg>
+
+  <header class="app-header">
+    <a class="brand" href="/" aria-label="Ferric Chess home">
+      <span class="brand-mark"><img src="/static/pieces/wN.svg" alt=""></span>
+      <span class="brand-copy">
+        <span class="brand-name">FERRIC<span>.</span></span>
+        <span class="brand-tag">RUST-POWERED CHESS</span>
+      </span>
+    </a>
+    <div class="engine-online" id="engine-online">
+      <span class="online-dot"></span>
+      <span id="engine-online-text">Connecting to Stockfish</span>
+    </div>
+    <div class="header-actions">
+      <button class="icon-button" id="sound-button" type="button" aria-label="Mute sound" title="Toggle sound">
+        <svg class="icon"><use href="#i-volume"/></svg>
+      </button>
+      <button class="icon-button" id="help-button" type="button" aria-label="How to play" title="How to play">
+        <svg class="icon"><use href="#i-help"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="game-layout">
+    <aside class="setup-panel panel">
+      <div class="setup-intro">
+        <span class="eyebrow">PLAY THE ENGINE</span>
+        <h1>Your move<span>.</span></h1>
+        <p>A quiet place for sharper games.</p>
+      </div>
+
+      <div class="setup-section">
+        <div class="field-label">PLAY AS</div>
+        <div class="side-picker" role="group" aria-label="Choose your color">
+          <button class="side-option active" data-color="white" type="button" aria-pressed="true">
+            <img src="/static/pieces/wK.svg" alt=""> White
+          </button>
+          <button class="side-option" data-color="random" type="button" aria-pressed="false">
+            <svg class="icon"><use href="#i-random"/></svg> Random
+          </button>
+          <button class="side-option" data-color="black" type="button" aria-pressed="false">
+            <img src="/static/pieces/bK.svg" alt=""> Black
+          </button>
+        </div>
+      </div>
+
+      <div class="setup-section strength-section">
+        <div class="field-heading">
+          <label class="field-label" for="level-range">ENGINE STRENGTH</label>
+          <span class="level-number" id="level-number">02 / 05</span>
+        </div>
+        <div class="level-copy">
+          <strong id="level-name">Casual</strong>
+          <span id="level-description">Relaxed, forgiving play</span>
+        </div>
+        <input id="level-range" class="level-range" type="range" min="0" max="4" step="1" value="1" aria-label="Engine strength">
+        <div class="range-labels" aria-hidden="true"><span>SPARK</span><span>MASTER</span></div>
+      </div>
+
+      <button class="primary-button new-game-button" id="new-game-button" type="button">
+        <svg class="icon"><use href="#i-plus"/></svg>
+        Start new game
+        <span class="keycap">N</span>
+      </button>
+      <p class="setup-note">Settings apply to your next game.</p>
+
+      <div class="tech-card">
+        <div class="tech-heading"><span class="tiny-spark">✦</span> BUILT FOR THE LOVE OF CHESS</div>
+        <div class="tech-row"><span>Rules &amp; server</span><strong>Rust</strong></div>
+        <div class="tech-row"><span>Chess intelligence</span><strong>Stockfish</strong></div>
+        <div class="tech-row"><span>Connection</span><strong>Native UCI</strong></div>
+      </div>
+    </aside>
+
+    <section class="board-column" aria-label="Chess game">
+      <div class="player-bar engine-player">
+        <div class="player-identity">
+          <div class="avatar engine-avatar"><svg class="icon"><use href="#i-cpu"/></svg></div>
+          <div class="player-copy">
+            <div class="player-name-row">
+              <strong id="engine-player-name">Stockfish</strong>
+              <span class="level-badge" id="level-badge">CASUAL</span>
+            </div>
+            <span class="player-subtitle" id="engine-player-status">Waiting for your move</span>
+          </div>
+        </div>
+        <div class="player-extras">
+          <div class="captured" id="engine-captured" aria-label="Pieces captured by Stockfish"></div>
+          <span class="material-score" id="engine-material"></span>
+          <span class="thinking-dots" id="thinking-dots" hidden><i></i><i></i><i></i></span>
+        </div>
+      </div>
+
+      <div class="board-with-eval">
+        <div class="eval-column" title="Stockfish evaluation from White's perspective">
+          <span class="eval-value" id="eval-value">0.0</span>
+          <div class="eval-track"><div class="eval-white" id="eval-white"></div></div>
+          <span class="eval-caption">EVAL</span>
+        </div>
+        <div class="board-shell">
+          <div class="board" id="board" role="grid" aria-label="Interactive chess board"></div>
+          <div class="board-loading" id="board-loading">
+            <span class="loader-knight"><img src="/static/pieces/wN.svg" alt=""></span>
+            <span>Preparing the board</span>
+          </div>
+          <div class="review-banner" id="review-banner" hidden>
+            <span id="review-label">Reviewing</span>
+            <button id="back-to-live" type="button">Back to live <svg class="icon"><use href="#i-arrow"/></svg></button>
+          </div>
+          <div class="busy-indicator" id="busy-indicator" hidden><span></span> STOCKFISH IS THINKING</div>
+        </div>
+      </div>
+
+      <div class="player-bar human-player">
+        <div class="player-identity">
+          <div class="avatar human-avatar"><svg class="icon"><use href="#i-user"/></svg></div>
+          <div class="player-copy">
+            <div class="player-name-row"><strong>You</strong><span class="color-badge" id="human-color-badge">WHITE</span></div>
+            <span class="player-subtitle" id="human-player-status">Make the first move</span>
+          </div>
+        </div>
+        <div class="player-extras">
+          <div class="captured" id="human-captured" aria-label="Pieces captured by you"></div>
+          <span class="material-score" id="human-material"></span>
+        </div>
+      </div>
+
+      <div class="game-actions" role="toolbar" aria-label="Game actions">
+        <button class="action-button" id="undo-button" type="button" disabled>
+          <svg class="icon"><use href="#i-undo"/></svg><span>Take back</span><span class="keycap">U</span>
+        </button>
+        <button class="action-button" id="flip-button" type="button">
+          <svg class="icon"><use href="#i-flip"/></svg><span>Flip board</span><span class="keycap">F</span>
+        </button>
+        <button class="action-button" id="hint-button" type="button">
+          <svg class="icon"><use href="#i-bulb"/></svg><span>Hint</span><span class="keycap">H</span>
+        </button>
+        <button class="action-button danger-action" id="resign-button" type="button">
+          <svg class="icon"><use href="#i-flag"/></svg><span>Resign</span>
+        </button>
+      </div>
+      <p class="interaction-tip" id="interaction-tip">Select a piece to see its legal moves.</p>
+    </section>
+
+    <aside class="notation-panel panel">
+      <div class="game-status-block">
+        <div class="status-heading"><span class="eyebrow">CURRENT GAME</span><span class="turn-dot" id="turn-dot"></span></div>
+        <h2 id="game-status">Your turn</h2>
+        <p id="game-substatus">White to move</p>
+      </div>
+
+      <div class="evaluation-row">
+        <div><span>Engine evaluation</span><small id="eval-depth">Starting position</small></div>
+        <strong id="evaluation-detail">+0.00</strong>
+      </div>
+
+      <div class="moves-heading">
+        <div><h3>Moves</h3><span id="move-count">0</span></div>
+        <div class="review-controls">
+          <button class="small-icon-button" id="review-prev" type="button" title="Previous move" aria-label="Previous move" disabled><svg class="icon"><use href="#i-chevron-left"/></svg></button>
+          <button class="small-icon-button" id="review-next" type="button" title="Next move" aria-label="Next move" disabled><svg class="icon"><use href="#i-chevron-right"/></svg></button>
+        </div>
+      </div>
+
+      <div class="move-list" id="move-list">
+        <div class="empty-history" id="empty-history">
+          <img src="/static/pieces/wN.svg" alt="">
+          <strong>Every game tells a story.</strong>
+          <span>Your moves will appear here.</span>
+        </div>
+      </div>
+
+      <div class="notation-footer">
+        <button class="secondary-button" id="copy-pgn-button" type="button"><svg class="icon"><use href="#i-copy"/></svg>Copy PGN</button>
+        <a class="icon-button bordered" id="download-pgn-button" href="/api/pgn" download="ferric-game.pgn" aria-label="Download PGN" title="Download PGN"><svg class="icon"><use href="#i-download"/></svg></a>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="app-footer">
+    <span>FERRIC <i>×</i> STOCKFISH</span>
+    <span>Handcrafted in Rust. Focused on the game.</span>
+  </footer>
+
+  <dialog class="modal promotion-modal" id="promotion-dialog">
+    <div class="modal-content">
+      <span class="eyebrow">PAWN PROMOTION</span>
+      <h2>Choose your piece</h2>
+      <p>Your pawn has reached the final rank.</p>
+      <div class="promotion-options" id="promotion-options"></div>
+      <button class="text-button" id="cancel-promotion" type="button">Cancel</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="help-dialog">
+    <div class="modal-content help-content">
+      <button class="modal-close icon-button" data-close="help-dialog" type="button" aria-label="Close help"><svg class="icon"><use href="#i-close"/></svg></button>
+      <span class="eyebrow">WELCOME TO FERRIC</span>
+      <h2>How to play</h2>
+      <p>Click a piece, then a highlighted square to move. You can also drag pieces. Ferric checks every move with Rust's legal chess rules; Stockfish responds through its native UCI protocol.</p>
+      <div class="help-grid">
+        <div><strong>Take back</strong><span>Undo your last decision and Stockfish's reply.</span></div>
+        <div><strong>Hint</strong><span>Ask Stockfish for a strong move in the current position.</span></div>
+        <div><strong>Review</strong><span>Click any move, or use the arrows, to revisit a position.</span></div>
+        <div><strong>Export</strong><span>Copy or download your game in standard PGN format.</span></div>
+      </div>
+      <div class="shortcut-list"><span><kbd>N</kbd> New game</span><span><kbd>U</kbd> Undo</span><span><kbd>F</kbd> Flip</span><span><kbd>H</kbd> Hint</span><span><kbd>←</kbd><kbd>→</kbd> Review</span></div>
+      <button class="primary-button" data-close="help-dialog" type="button">Got it — let's play</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="resign-dialog">
+    <div class="modal-content compact-modal">
+      <span class="eyebrow">END THIS GAME?</span>
+      <h2>Resign with grace.</h2>
+      <p>Stockfish will win by resignation. You can always start a fresh game.</p>
+      <div class="modal-actions"><button class="secondary-button" data-close="resign-dialog" type="button">Keep playing</button><button class="primary-button danger-button" id="confirm-resign" type="button">Resign game</button></div>
+    </div>
+  </dialog>
+
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

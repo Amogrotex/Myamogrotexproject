@@ -1,0 +1,172 @@
+name: Ferric Chess Quick Tunnel
+
+on:
+  workflow_dispatch:
+    inputs:
+      keepalive_minutes:
+        description: Minutes to keep the public tunnel online after setup (1-300)
+        required: false
+        default: 55
+        type: number
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ferric-chess-quick-tunnel
+  cancel-in-progress: true
+
+jobs:
+  tunnel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      CARGO_TERM_COLOR: always
+      APP_PID_FILE: /tmp/ferric-chess.pid
+      TUNNEL_PID_FILE: /tmp/cloudflared.pid
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate keepalive input
+        env:
+          KEEPALIVE_MINUTES: ${{ inputs.keepalive_minutes }}
+        run: |
+          if ! [[ "$KEEPALIVE_MINUTES" =~ ^[0-9]+$ ]] || (( KEEPALIVE_MINUTES < 1 || KEEPALIVE_MINUTES > 300 )); then
+            echo "keepalive_minutes must be an integer from 1 to 300." >&2
+            exit 1
+          fi
+
+      - name: Install Stockfish
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends stockfish
+          /usr/games/stockfish --help 2>&1 | head -n 2 || true
+
+      - name: Build Ferric Chess
+        working-directory: ferric-chess
+        run: cargo build --release --locked --bin ferric-chess
+
+      - name: Start Ferric Chess
+        working-directory: ferric-chess
+        run: |
+          PORT=3000 STOCKFISH_BIN=/usr/games/stockfish \
+            ./target/release/ferric-chess > /tmp/ferric-chess.log 2>&1 &
+          echo $! > "$APP_PID_FILE"
+          for attempt in {1..30}; do
+            if curl --fail --silent --show-error http://127.0.0.1:3000/api/state > /tmp/ferric-state.json; then
+              echo "Ferric Chess and Stockfish are ready."
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/ferric-chess.log >&2
+          exit 1
+
+      - name: Install cloudflared
+        run: |
+          curl --fail --silent --show-error --location \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            --output "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          "$RUNNER_TEMP/cloudflared" --version
+
+      - name: Open Cloudflare Quick Tunnel
+        id: tunnel
+        env:
+          KEEPALIVE_MINUTES: ${{ inputs.keepalive_minutes }}
+        run: |
+          "$RUNNER_TEMP/cloudflared" tunnel \
+            --url http://127.0.0.1:3000 \
+            --no-autoupdate > /tmp/cloudflared.log 2>&1 &
+          echo $! > "$TUNNEL_PID_FILE"
+
+          TUNNEL_URL=""
+          for attempt in {1..60}; do
+            TUNNEL_URL="$(grep --extended-regexp --only-matching \
+              'https://[-a-z0-9]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n 1 || true)"
+            if [[ -n "$TUNNEL_URL" ]]; then
+              break
+            fi
+            if ! kill -0 "$(cat "$TUNNEL_PID_FILE")" 2>/dev/null; then
+              cat /tmp/cloudflared.log >&2
+              exit 1
+            fi
+            sleep 1
+          done
+
+          if [[ -z "$TUNNEL_URL" ]]; then
+            cat /tmp/cloudflared.log >&2
+            echo "Cloudflare did not return a Quick Tunnel URL in time." >&2
+            exit 1
+          fi
+
+          EXPIRES_AT="$(date --utc --date="+${KEEPALIVE_MINUTES} minutes" +%Y-%m-%dT%H:%M:%SZ)"
+          echo "url=$TUNNEL_URL" >> "$GITHUB_OUTPUT"
+          echo "expires_at=$EXPIRES_AT" >> "$GITHUB_OUTPUT"
+          {
+            echo '## Ferric Chess is online'
+            echo
+            echo "**[Open Ferric Chess]($TUNNEL_URL)**"
+            echo
+            echo "This public Quick Tunnel is temporary. The job will keep it online for about $KEEPALIVE_MINUTES minutes after setup (until approximately $EXPIRES_AT)."
+            echo 'No Cloudflare account token is used.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Quick Tunnel URL: $TUNNEL_URL"
+
+      - name: Publish temporary URL to repository
+        env:
+          TUNNEL_URL: ${{ steps.tunnel.outputs.url }}
+          EXPIRES_AT: ${{ steps.tunnel.outputs.expires_at }}
+          KEEPALIVE_MINUTES: ${{ inputs.keepalive_minutes }}
+        continue-on-error: true
+        run: |
+          cat > ferric-tunnel.json <<EOF
+          {
+            "url": "$TUNNEL_URL",
+            "status": "online",
+            "created_at": "$(date --utc +%Y-%m-%dT%H:%M:%SZ)",
+            "expires_at": "$EXPIRES_AT",
+            "keepalive_minutes": $KEEPALIVE_MINUTES,
+            "run_id": "$GITHUB_RUN_ID",
+            "run_url": "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          }
+          EOF
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add ferric-tunnel.json
+          git commit --message 'Update Ferric Quick Tunnel link'
+          git push origin "HEAD:$GITHUB_REF_NAME"
+
+      - name: Keep application and tunnel online
+        env:
+          KEEPALIVE_MINUTES: ${{ inputs.keepalive_minutes }}
+          TUNNEL_URL: ${{ steps.tunnel.outputs.url }}
+        run: |
+          APP_PID="$(cat "$APP_PID_FILE")"
+          TUNNEL_PID="$(cat "$TUNNEL_PID_FILE")"
+          DEADLINE=$((SECONDS + KEEPALIVE_MINUTES * 60))
+          while (( SECONDS < DEADLINE )); do
+            if ! kill -0 "$APP_PID" 2>/dev/null; then
+              cat /tmp/ferric-chess.log >&2
+              echo "Ferric Chess stopped unexpectedly." >&2
+              exit 1
+            fi
+            if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+              cat /tmp/cloudflared.log >&2
+              echo "cloudflared stopped unexpectedly." >&2
+              exit 1
+            fi
+            sleep 20
+          done
+          echo "Keepalive period complete. Closing $TUNNEL_URL"
+
+      - name: Stop application and tunnel
+        if: always()
+        run: |
+          if [[ -f "$TUNNEL_PID_FILE" ]]; then
+            kill "$(cat "$TUNNEL_PID_FILE")" 2>/dev/null || true
+          fi
+          if [[ -f "$APP_PID_FILE" ]]; then
+            kill "$(cat "$APP_PID_FILE")" 2>/dev/null || true
+          fi
