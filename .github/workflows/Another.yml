@@ -1,251 +1,549 @@
-# Temporary VPS on GitHub Actions, reachable ONLY over Tailscale.
-#
-# Required repo secret (Settings -> Secrets and variables -> Actions):
-#   TAILSCALE_AUTHKEY   Tailscale auth key (reusable + ephemeral recommended)
-#
-# Login (all modes):  user = agent   password = Arenaai
-#
-# Start: Actions tab -> "VPS (Tailscale)" -> Run workflow
-# Stop early: Linux: `touch /tmp/stop`   Windows: `New-Item C:\stop`
-# Or just cancel the run. Max lifetime is ~6 hours (GitHub job limit).
-
-name: VPS (Tailscale)
+# Save as .github/workflows/windows-cloud-rdp.yml in your repository.
+# Required repository secret: TAILSCALE_AUTHKEY.
+# Both RDP passwords are visible to anyone who can read this workflow. Use
+# unique passwords, restrict repository and tailnet access, and prefer secrets.
+# GitHub-hosted runners are temporary. Do not reboot the runner from RDP.
+name: Windows Cloud RDP
 
 on:
   workflow_dispatch:
     inputs:
-      mode:
-        description: "Server type"
-        type: choice
-        default: linux-ssh
-        options:
-          - linux-ssh      # Ubuntu, headless, SSH only
-          - linux-gui      # Ubuntu + XFCE desktop via RDP (xrdp) + SSH
-          - windows        # Windows Server via RDP (+ OpenSSH if available)
-      duration:
-        description: "Minutes to stay online (max 350)"
+      keepalive_minutes:
+        description: 'Minutes to keep the session open after setup (1-340)'
+        required: false
+        default: '340'
+      max_fps:
+        description: 'Requested maximum RDP frame rate (30-60 FPS; may require restart)'
         type: number
-        default: 300
-
-concurrency:
-  group: vps
-  cancel-in-progress: false
+        required: false
+        default: 40
+      setup_tools:
+        description: 'Report preinstalled Python and Java versions'
+        type: boolean
+        default: false
+      rdp_optimization:
+        description: 'Request RDP compression to reduce bandwidth'
+        type: boolean
+        default: true
+      bandwidth_mode:
+        description: 'Hide wallpaper during RDP to reduce bandwidth'
+        type: boolean
+        default: false
+      nla:
+        description: 'Require Network Level Authentication'
+        type: boolean
+        default: true
+      advertised_route:
+        description: 'Optional route to advertise, e.g. 10.1.0.28/32; leave blank to disable'
+        required: false
+        default: ''
 
 env:
-  VPS_USER: agent
-  VPS_PASS: Arenaai
-  # Public key of the Arena agent (so the agent can SSH in). Remove to revoke.
-  AGENT_SSH_PUBKEY: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKzN3eSZeUza3P4BJudoKSsUfv7TUzqfsCsi3GaD6jjV arena-agent"
-  TS_HOSTNAME: gh-${{ inputs.mode }}-${{ github.run_number }}
-  DURATION: ${{ inputs.duration }}
+  RDP_PASSWORD: 'cynet@2026'
+  JAVAD_PASSWORD: 'Javad441'
+
+permissions:
+  contents: read
 
 jobs:
-  # ---------------------------------------------------------------- LINUX
-  linux:
-    if: inputs.mode == 'linux-ssh' || inputs.mode == 'linux-gui'
-    runs-on: ubuntu-latest
-    timeout-minutes: 359
+  rdp:
+    runs-on: windows-2025
+    timeout-minutes: 355
     steps:
-      - name: Check secret
-        env:
-          TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
-        run: |
-          [ -n "$TS_AUTHKEY" ] || { echo "::error::Secret TAILSCALE_AUTHKEY is missing"; exit 1; }
-
-      - name: Create user (sudo + password + SSH key)
-        run: |
-          sudo useradd -m -s /bin/bash "$VPS_USER"
-          echo "$VPS_USER:$VPS_PASS" | sudo chpasswd
-          echo "$VPS_USER ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/$VPS_USER >/dev/null
-          sudo mkdir -p /home/$VPS_USER/.ssh
-          echo "$AGENT_SSH_PUBKEY" | sudo tee /home/$VPS_USER/.ssh/authorized_keys >/dev/null
-          sudo chown -R $VPS_USER:$VPS_USER /home/$VPS_USER/.ssh
-          sudo chmod 700 /home/$VPS_USER/.ssh
-          sudo chmod 600 /home/$VPS_USER/.ssh/authorized_keys
-
-      - name: Configure SSH (password + key, no root)
-        run: |
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server
-          printf '%s\n' \
-            'PasswordAuthentication yes' \
-            'KbdInteractiveAuthentication yes' \
-            'PubkeyAuthentication yes' \
-            'PermitRootLogin no' | sudo tee /etc/ssh/sshd_config.d/00-vps.conf >/dev/null
-          sudo systemctl restart ssh || sudo systemctl restart sshd
-
-      - name: Install desktop (XFCE + xrdp)
-        if: inputs.mode == 'linux-gui'
-        run: |
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-            xfce4 xfce4-terminal dbus-x11 xrdp firefox
-          echo "xfce4-session" | sudo tee /home/$VPS_USER/.xsession >/dev/null
-          sudo chown $VPS_USER:$VPS_USER /home/$VPS_USER/.xsession
-          sudo adduser xrdp ssl-cert
-          sudo systemctl enable --now xrdp
-          sudo systemctl restart xrdp
-
-      - name: Connect to Tailscale
-        env:
-          TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
-        run: |
-          curl -fsSL https://tailscale.com/install.sh | sh
-          sudo tailscale up --authkey="$TS_AUTHKEY" --hostname="$TS_HOSTNAME" --ssh --accept-dns=false
-          # Allow SSH/RDP only from the tailnet
-          sudo iptables -A INPUT -i lo -j ACCEPT
-          sudo iptables -A INPUT -i tailscale0 -j ACCEPT
-          sudo iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
-          sudo iptables -A INPUT -p tcp --dport 22 -j DROP
-          sudo iptables -A INPUT -p tcp --dport 3389 -j DROP
-
-      - name: Show user and password
-        run: |
-          IP=$(tailscale ip -4)
-          echo "=============================================="
-          echo "  VPS ONLINE  (${{ inputs.mode }})"
-          echo "  Tailscale IP : $IP"
-          echo "  Hostname     : $TS_HOSTNAME"
-          echo "  Username     : $VPS_USER"
-          echo "  Password     : $VPS_PASS"
-          echo "  SSH          : ssh $VPS_USER@$IP"
-          if [ "${{ inputs.mode }}" = "linux-gui" ]; then
-          echo "  RDP          : $IP:3389"
-          fi
-          echo "  Online for   : $DURATION min"
-          echo "=============================================="
-          {
-            echo "## VPS is online (${{ inputs.mode }})"
-            echo ""
-            echo "| | |"
-            echo "|---|---|"
-            echo "| Tailscale IP | \`$IP\` |"
-            echo "| Hostname | \`$TS_HOSTNAME\` |"
-            echo "| Username | \`$VPS_USER\` |"
-            echo "| Password | \`$VPS_PASS\` |"
-            echo "| SSH | \`ssh $VPS_USER@$IP\` |"
-            if [ "${{ inputs.mode }}" = "linux-gui" ]; then
-              echo "| RDP | \`$IP:3389\` |"
-            fi
-            echo "| Online for | $DURATION min |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Keep alive
-        run: |
-          end=$((SECONDS + DURATION * 60))
-          while [ $SECONDS -lt $end ] && [ ! -f /tmp/stop ]; do
-            echo "alive - $(( (end - SECONDS) / 60 )) min left"
-            sleep 60
-          done
-          echo "Shutting down."
-
-      - name: Leave Tailscale
-        if: always()
-        run: sudo tailscale logout || true
-
-  # -------------------------------------------------------------- WINDOWS
-  windows:
-    if: inputs.mode == 'windows'
-    runs-on: windows-latest
-    timeout-minutes: 359
-    defaults:
-      run:
+      - name: Validate configuration and start timer
+        id: preflight
         shell: pwsh
-    steps:
-      - name: Check secret
         env:
-          TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+          KEEPALIVE_INPUT: ${{ inputs.keepalive_minutes }}
         run: |
-          if (-not $env:TS_AUTHKEY) { Write-Host "::error::Secret TAILSCALE_AUTHKEY is missing"; exit 1 }
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:TAILSCALE_AUTHKEY)) {
+            throw 'Missing TAILSCALE_AUTHKEY repository secret.'
+          }
+          if ([string]::IsNullOrWhiteSpace($env:RDP_PASSWORD) -or $env:RDP_PASSWORD.Length -lt 8) {
+            throw 'RDP_PASSWORD must contain at least 8 characters.'
+          }
+          if ([string]::IsNullOrWhiteSpace($env:JAVAD_PASSWORD) -or $env:JAVAD_PASSWORD.Length -lt 8) {
+            throw 'JAVAD_PASSWORD must contain at least 8 characters.'
+          }
+          $minutes = 0
+          if (-not [int]::TryParse($env:KEEPALIVE_INPUT, [ref]$minutes) -or $minutes -lt 1 -or $minutes -gt 340) {
+            throw 'keepalive_minutes must be an integer between 1 and 340.'
+          }
+          "JOB_START_EPOCH=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_ENV
+          "KEEPALIVE_MINUTES=$minutes" >> $env:GITHUB_ENV
+      - name: Connect to Tailscale
+        id: tailscale
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          # Pin the Tailscale version explicitly. The v3 action's own default
+          # is 1.82.0 (April 2025); 1.106.3 is the current stable release.
+          # Use `version: latest` instead if you always want newest stable.
+          version: 1.106.3
+          use-cache: 'true'
 
-      - name: Relax password policy (allow simple password)
+      - name: Record Tailscale startup time
+        id: timing
+        shell: pwsh
         run: |
-          secedit /export /cfg C:\secpol.cfg | Out-Null
-          (Get-Content C:\secpol.cfg) `
-            -replace 'PasswordComplexity = \d+', 'PasswordComplexity = 0' `
-            -replace 'MinimumPasswordLength = \d+', 'MinimumPasswordLength = 0' |
-            Set-Content C:\secpol.cfg
-          secedit /configure /db C:\Windows\security\local.sdb /cfg C:\secpol.cfg /areas SECURITYPOLICY | Out-Null
-          Remove-Item C:\secpol.cfg -Force
-
-      - name: Create admin user
+          $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          "TAILSCALE_READY_EPOCH=$now" >> $env:GITHUB_ENV
+          Write-Host "Preflight and Tailscale connection: $($now - [long]$env:JOB_START_EPOCH) seconds."
+      # This step runs as the same GitHub runner account that started Tailscale.
+      # Route approval, forwarding, and reachability are separate requirements.
+      - name: Advertise optional Tailscale route
+        id: route
+        shell: pwsh
+        env:
+          ADVERTISED_ROUTE: ${{ inputs.advertised_route }}
         run: |
-          $pw = ConvertTo-SecureString $env:VPS_PASS -AsPlainText -Force
-          New-LocalUser -Name $env:VPS_USER -Password $pw -PasswordNeverExpires -AccountNeverExpires | Out-Null
-          Add-LocalGroupMember -Group "Administrators" -Member $env:VPS_USER
-          Add-LocalGroupMember -Group "Remote Desktop Users" -Member $env:VPS_USER
-
-      - name: Enable RDP (tailnet only)
+          $route = $env:ADVERTISED_ROUTE.Trim()
+          if (-not $route) {
+            'ROUTE_RESULT=Not requested' >> $env:GITHUB_ENV
+            exit 0
+          }
+          # Restrict the input to an IPv4 CIDR, never interpolate it into a shell.
+          $parts = $route.Split('/')
+          $ip = $null
+          $prefix = 0
+          if ($parts.Count -ne 2 -or
+              -not [System.Net.IPAddress]::TryParse($parts[0], [ref]$ip) -or
+              $ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork -or
+              -not [int]::TryParse($parts[1], [ref]$prefix) -or $prefix -lt 0 -or $prefix -gt 32) {
+            Write-Warning 'Optional route must be one IPv4 CIDR, e.g. 10.1.0.28/32. Skipping it.'
+            'ROUTE_RESULT=Invalid input; not advertised' >> $env:GITHUB_ENV
+            exit 0
+          }
+          $tsExe = 'C:\Program Files\Tailscale\tailscale.exe'
+          try {
+            & $tsExe set "--advertise-routes=$route"
+            if ($LASTEXITCODE -ne 0) { throw 'Tailscale rejected the route.' }
+            'ROUTE_RESULT=Advertised; approval and forwarding may be required' >> $env:GITHUB_ENV
+          } catch {
+            Write-Warning "Optional route not advertised: $($_.Exception.Message)"
+            'ROUTE_RESULT=Failed; see route step log' >> $env:GITHUB_ENV
+          }
+          $global:LASTEXITCODE = 0
+      - name: Enable and verify RDP
+        id: rdp
+        shell: pwsh
+        env:
+          REQUIRE_NLA: ${{ inputs.nla && '1' || '0' }}
+          OPTIMIZE_RDP: ${{ inputs.rdp_optimization && '1' || '0' }}
+          BANDWIDTH_MODE: ${{ inputs.bandwidth_mode && '1' || '0' }}
+          MAX_FPS: ${{ inputs.max_fps }}
         run: |
-          Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
-          Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -Value 1
-          Set-NetFirewallRule -DisplayGroup "Remote Desktop" -RemoteAddress 100.64.0.0/10 -Enabled True
-          Restart-Service -Name TermService -Force
-
-      - name: Enable OpenSSH server (best effort, tailnet only)
+          $ErrorActionPreference = 'Stop'
+          $maxFps = 0
+          if (-not [int]::TryParse($env:MAX_FPS, [ref]$maxFps) -or $maxFps -lt 30 -or $maxFps -gt 120) {
+            throw 'max_fps must be an integer between 30 and 120.'
+          }
+          # Windows uses a frame interval in milliseconds: 25 ms requests about 40 FPS.
+          $frameInterval = [int][Math]::Round(1000.0 / $maxFps)
+          function Set-RdpStage([string]$Name) {
+            Write-Host "RDP setup stage: $Name"
+            "RDP_SETUP_STAGE=$Name" >> $env:GITHUB_ENV
+          }
+          function Get-OwnTailscaleIPv4 {
+            $addresses = @()
+            try {
+              $raw = (& $tsExe status --json 2>$null | Out-String)
+              if ($LASTEXITCODE -eq 0 -and $raw.Trim()) {
+                $state = $raw | ConvertFrom-Json -ErrorAction Stop
+                if ($state.Self -and $state.Self.TailscaleIPs) {
+                  $addresses += @($state.Self.TailscaleIPs)
+                } elseif ($state.TailscaleIPs) {
+                  $addresses += @($state.TailscaleIPs)
+                }
+              }
+            } catch { }
+            if (-not $addresses.Count) {
+              try { $addresses += @(& $tsExe ip -4 2>$null) } catch { }
+            }
+            foreach ($candidate in $addresses) {
+              $address = $null
+              if ([System.Net.IPAddress]::TryParse(([string]$candidate).Trim(), [ref]$address) -and
+                  $address.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork) {
+                $bytes = $address.GetAddressBytes()
+                if ($bytes[0] -eq 100 -and $bytes[1] -ge 64 -and $bytes[1] -le 127) {
+                  return $address.ToString()
+                }
+              }
+            }
+            return $null
+          }
+          Set-RdpStage 'Finding Tailscale address'
+          $tsExe = 'C:\Program Files\Tailscale\tailscale.exe'
+          if (-not (Test-Path $tsExe)) { throw 'Tailscale executable not found.' }
+          $ip = $null
+          for ($i = 0; $i -lt 60; $i++) {
+            $ip = Get-OwnTailscaleIPv4
+            if ($ip) { break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $ip) { throw 'Could not find this runner''s Tailscale IPv4. Check ...' }
+          Set-RdpStage 'Finding Tailscale interface'
+          $adapter = Get-NetIPAddress -AddressFamily IPv4 -IPAddress $ip -ErrorAction Stop | Select-Object -First 1
+          if (-not $adapter.InterfaceAlias) { throw 'Could not identify the Tailscale interface.' }
+          Set-RdpStage 'Configuring RDP policy'
+          $terminalServer = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+          $rdpTcp = "$terminalServer\WinStations\RDP-Tcp"
+          Set-ItemProperty -Path $terminalServer -Name fDenyTSConnections -Value 0
+          Set-ItemProperty -Path $rdpTcp -Name UserAuthentication -Type DWord -Value ([int]$env:REQUIRE_NLA)
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+          New-Item -Path $policy -Force | Out-Null
+          $frameIntervalPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations'
+          try {
+            New-ItemProperty -Path $frameIntervalPath -Name DWMFRAMEINTERVAL -PropertyType DWord -Value $frameInterval -Force | Out-Null
+            $frameResult = "Requested max $maxFps FPS ($frameInterval ms/frame); Windows restart may be needed for it to take effect"
+          } catch {
+            Write-Warning "Could not set the RDP frame-rate request: $($_.Exception.Message)"
+            $frameResult = 'Could not configure; Windows default applies'
+          }
+          "RDP_FRAME_RATE_RESULT=$frameResult" >> $env:GITHUB_ENV
+          if ($env:OPTIMIZE_RDP -eq '1') {
+            try {
+              New-ItemProperty -Path $policy -Name MaxCompressionLevel -PropertyType DWord -Value 3 -Force | Out-Null
+              'RDP_OPTIMIZATION_RESULT=Requested less network bandwidth' >> $env:GITHUB_ENV
+            } catch {
+              Write-Warning 'Optional compression policy could not be applied.'
+              'RDP_OPTIMIZATION_RESULT=Unavailable; Windows defaults' >> $env:GITHUB_ENV
+            }
+          } else {
+            'RDP_OPTIMIZATION_RESULT=Off; Windows defaults' >> $env:GITHUB_ENV
+          }
+          try {
+            New-ItemProperty -Path $policy -Name fNoRemoteDesktopWallpaper -PropertyType DWord -Value ([int]$env:BANDWIDTH_MODE) -Force | Out-Null
+          } catch { Write-Warning 'Could not configure optional wallpaper policy.' }
+          Set-RdpStage 'Creating CynetAdmin account'
+          $password = ConvertTo-SecureString $env:RDP_PASSWORD -AsPlainText -Force
+          if (Get-LocalUser -Name 'CynetAdmin' -ErrorAction SilentlyContinue) {
+            Set-LocalUser -Name 'CynetAdmin' -Password $password
+            Enable-LocalUser -Name 'CynetAdmin'
+          } else {
+            New-LocalUser -Name 'CynetAdmin' -Password $password -AccountNeverExpires | Out-Null
+          }
+          Set-RdpStage 'Assigning CynetAdmin group membership'
+          $admins = Get-LocalGroup -SID 'S-1-5-32-544'
+          $rdpUsers = Get-LocalGroup -SID 'S-1-5-32-555'
+          $user = Get-LocalUser -Name 'CynetAdmin'
+          foreach ($group in @($admins, $rdpUsers)) {
+            $exists = Get-LocalGroupMember -Group $group.Name | Where-Object { $_.SID -eq $user.SID }
+            if (-not $exists) { Add-LocalGroupMember -Group $group.Name -Member $user.Name }
+          }
+          Set-RdpStage 'Configuring Windows firewall'
+          Get-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction SilentlyContinue |
+            Disable-NetFirewallRule -ErrorAction Stop
+          foreach ($protocol in @('TCP', 'UDP')) {
+            $name = "Cloud RDP $protocol 3389"
+            Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+            New-NetFirewallRule -DisplayName $name -Direction Inbound -Action Allow `
+              -Protocol $protocol -LocalPort 3389 -RemoteAddress '100.64.0.0/10' `
+              -InterfaceAlias $adapter.InterfaceAlias -Profile Any | Out-Null
+          }
+          Set-RdpStage 'Starting RDP and checking listener'
+          Set-Service -Name TermService -StartupType Automatic
+          if ((Get-Service -Name TermService).Status -ne 'Running') { Start-Service -Name TermService }
+          $listening = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            if (Get-NetTCPConnection -LocalPort 3389 -State Listen -ErrorAction SilentlyContinue) {
+              $listening = $true; break
+            }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $listening) { throw 'RDP service started but TCP port 3389 is not listening.' }
+          Set-RdpStage 'RDP setup complete'
+          "tailscale_ip=$ip" >> $env:GITHUB_OUTPUT
+          $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          "RDP_READY_EPOCH=$now" >> $env:GITHUB_ENV
+          Write-Host "RDP is listening at Tailscale IPv4 $ip. Setup: $($now - [long]$env:TAILSCALE_READY_EPOCH) seconds."
+          $global:LASTEXITCODE = 0
+      - name: Create Javad administrator account
+        id: javad
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $result = 'failed; see Javad account step log'
+          $temporaryName = $null
+          $createdTemporary = $false
+          try {
+            $password = ConvertTo-SecureString $env:JAVAD_PASSWORD -AsPlainText -Force
+            $existing = Get-LocalUser -Name 'Javad' -ErrorAction SilentlyContinue
+            if ($existing) {
+              # Existing users are updated normally; Windows may reject the password.
+              Set-LocalUser -Name 'Javad' -Password $password
+              Enable-LocalUser -Name 'Javad'
+            } else {
+              # The requested password contains the final username. Windows password
+              # complexity policy normally rejects that combination. Create under a
+              # temporary name and rename; this intentionally bypasses that name
+              # check. Choose a stronger password instead for real deployments.
+              $temporaryName = 'Rdp' + [Guid]::NewGuid().ToString('N').Substring(0, 12)
+              New-LocalUser -Name $temporaryName -Password $password -AccountNeverExpires | Out-Null
+              $createdTemporary = $true
+              Rename-LocalUser -Name $temporaryName -NewName 'Javad'
+              $createdTemporary = $false
+            }
+            $user = Get-LocalUser -Name 'Javad'
+            foreach ($sid in @('S-1-5-32-544', 'S-1-5-32-555')) {
+              $group = Get-LocalGroup -SID $sid
+              $exists = Get-LocalGroupMember -Group $group.Name | Where-Object { $_.SID -eq $user.SID }
+              if (-not $exists) { Add-LocalGroupMember -Group $group.Name -Member $user.Name }
+            }
+            $result = 'configured as administrator and RDP user'
+            Write-Host 'Javad account configured.'
+          } catch {
+            Write-Warning "Javad account setup failed: $($_.Exception.Message)"
+            Write-Warning 'CynetAdmin remains available; check local password and account policy.'
+            if ($createdTemporary -and $temporaryName) {
+              Remove-LocalUser -Name $temporaryName -ErrorAction SilentlyContinue
+            }
+          }
+          "JAVAD_RESULT=$result" >> $env:GITHUB_ENV
+          $global:LASTEXITCODE = 0
+      - name: Set Iran time zone and desktop wallpaper
+        id: desktop
+        shell: pwsh
         continue-on-error: true
         run: |
-          if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
-            Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null
+          $ErrorActionPreference = 'Stop'
+          $timezoneResult = 'failed'
+          $wallpaperResult = 'failed'
+          try {
+            Set-TimeZone -Id 'Iran Standard Time'
+            $timezoneResult = 'configured'
+            Write-Host "Time zone: $((Get-TimeZone).Id)"
+          } catch { Write-Warning "Could not set Iran time zone: $($_.Exception.Message)" }
+          try {
+            $url = 'https://images.wallpaperscraft.com/image/single/silhouette_starry_sky_art_136059_1280x720.jpg'
+            $directory = Join-Path $env:ProgramData 'CloudRDP'
+            New-Item -ItemType Directory -Path $directory -Force | Out-Null
+            $picture = Join-Path $directory 'wallpaper.jpg'
+            & curl.exe --fail --silent --show-error --location --connect-timeout 5 --max-time 20 --retry 2 --retry-delay 1 --output $picture $url
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $picture) -or (Get-Item $picture).Length -lt 10000) {
+              Remove-Item $picture -Force -ErrorAction SilentlyContinue
+              throw 'Wallpaper image could not be downloaded.'
+            }
+            $header = [System.IO.File]::OpenRead($picture)
+            try { $first = $header.ReadByte(); $second = $header.ReadByte() } finally { $header.Dispose() }
+            if ($first -ne 255 -or $second -ne 216) { throw 'Wallpaper response was not a JPEG image.' }
+            Add-Type -TypeDefinition @'
+          using System;
+          using System.Text;
+          using System.Runtime.InteropServices;
+          public static class CloudRdpProfile {
+              [DllImport("userenv.dll", CharSet = CharSet.Unicode)]
+              public static extern int CreateProfile(string sid, string name, StringBuilder path, uint size);
           }
-          New-Item -ItemType Directory -Force C:\ProgramData\ssh | Out-Null
-          $env:AGENT_SSH_PUBKEY | Set-Content -Encoding ascii C:\ProgramData\ssh\administrators_authorized_keys
-          icacls C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F" | Out-Null
-          Set-Service sshd -StartupType Automatic
-          Start-Service sshd
-          New-ItemProperty -Path "HKLM:\SOFTWARE\OpenSSH" -Name DefaultShell -Value "C:\Program Files\PowerShell\7\pwsh.exe" -PropertyType String -Force | Out-Null
-          Get-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-          New-NetFirewallRule -Name "OpenSSH-Tailnet" -DisplayName "OpenSSH (tailnet only)" -Direction Inbound -Protocol TCP -LocalPort 22 -RemoteAddress 100.64.0.0/10 -Action Allow | Out-Null
-
-      - name: Connect to Tailscale
+          '@
+            if (-not (Get-PSDrive -Name HKU -ErrorAction SilentlyContinue)) {
+              New-PSDrive -Name HKU -PSProvider Registry -Root HKEY_USERS | Out-Null
+            }
+            $ok = 0
+            foreach ($name in @('CynetAdmin', 'Javad')) {
+              try {
+                $user = Get-LocalUser -Name $name -ErrorAction Stop
+                $sid = $user.SID.Value
+                $profile = Get-CimInstance Win32_UserProfile | Where-Object SID -eq $sid | Select-Object -First 1
+                $profilePath = if ($profile) { $profile.LocalPath } else { $null }
+                if (-not $profilePath) {
+                  $buffer = New-Object System.Text.StringBuilder 1024
+                  $result = [CloudRdpProfile]::CreateProfile($sid, $name, $buffer, 1024)
+                  if ($result -ne 0) { throw "CreateProfile failed: $result" }
+                  $profilePath = $buffer.ToString()
+                }
+                $hiveName = $sid
+                $loadedByUs = $false
+                if (-not (Test-Path "HKU:\$sid")) {
+                  $hive = Join-Path $profilePath 'NTUSER.DAT'
+                  if (-not (Test-Path $hive)) { throw 'User registry hive not found.' }
+                  $hiveName = 'CloudRdpWallpaper'
+                  & reg.exe load "HKU\$hiveName" $hive | Out-Null
+                  if ($LASTEXITCODE -ne 0) { throw 'Could not load user registry hive.' }
+                  $loadedByUs = $true
+                }
+                try {
+                  $desktop = "HKU:\$hiveName\Control Panel\Desktop"
+                  New-Item -Path $desktop -Force | Out-Null
+                  New-ItemProperty -Path $desktop -Name Wallpaper -Value $picture -PropertyType String -Force | Out-Null
+                  New-ItemProperty -Path $desktop -Name WallpaperStyle -Value '10' -PropertyType String -Force | Out-Null
+                  New-ItemProperty -Path $desktop -Name TileWallpaper -Value '0' -PropertyType String -Force | Out-Null
+                  $ok++
+                } finally {
+                  if ($loadedByUs) {
+                    [gc]::Collect(); [gc]::WaitForPendingFinalizers()
+                    & reg.exe unload "HKU\$hiveName" | Out-Null
+                    if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not unload wallpaper registry hive.' }
+                  }
+                }
+              } catch { Write-Warning "Wallpaper setup for $name skipped: $($_.Exception.Message)" }
+            }
+            $wallpaperResult = "configured for $ok account(s); client must allow backgrounds"
+          } catch { Write-Warning "Wallpaper setup skipped: $($_.Exception.Message)" }
+          "TIMEZONE_RESULT=$timezoneResult" >> $env:GITHUB_ENV
+          "WALLPAPER_RESULT=$wallpaperResult" >> $env:GITHUB_ENV
+          $global:LASTEXITCODE = 0
+      - name: Publish connection information
+        id: publish
+        shell: pwsh
         env:
-          TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+          RDP_IP: ${{ steps.rdp.outputs.tailscale_ip }}
+          REQUIRE_NLA: ${{ inputs.nla }}
+          BANDWIDTH_MODE: ${{ inputs.bandwidth_mode }}
         run: |
-          $msi = "$env:RUNNER_TEMP\tailscale.msi"
-          Invoke-WebRequest "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi" -OutFile $msi
-          Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart" -Wait
-          for ($i = 0; $i -lt 30 -and -not (Get-Service Tailscale -ErrorAction SilentlyContinue); $i++) { Start-Sleep 2 }
-          Start-Service Tailscale -ErrorAction SilentlyContinue
-          Start-Sleep 5
-          & "C:\Program Files\Tailscale\tailscale.exe" up --authkey="$env:TS_AUTHKEY" --hostname="$env:TS_HOSTNAME" --unattended --accept-dns=false
-
-      - name: Show user and password
+          $ErrorActionPreference = 'Stop'
+          $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          $start = [long]$env:JOB_START_EPOCH
+          $requestedEnd = [DateTimeOffset]::UtcNow.AddMinutes([int]$env:KEEPALIVE_MINUTES)
+          $jobEnd = [DateTimeOffset]::FromUnixTimeSeconds($start).AddMinutes(349)
+          $deadline = if ($requestedEnd -lt $jobEnd) { $requestedEnd } else { $jobEnd }
+          "SESSION_END_EPOCH=$($deadline.ToUnixTimeSeconds())" >> $env:GITHUB_ENV
+          @(
+            '### Windows RDP ready', '', '| Setting | Value |', '| --- | --- |',
+            "| Address | ``$env:RDP_IP`` |",
+            "| Connect | ``mstsc /v:$env:RDP_IP`` |",
+            '| Administrator users | ``.\Javad`` (if configured), ``.\CynetAdmin`` |',
+            '| Passwords | Hardcoded in workflow environment variables |',
+            "| Javad account | $env:JAVAD_RESULT |",
+            "| Network Level Authentication | $env:REQUIRE_NLA |",
+            "| RDP optimization | $env:RDP_OPTIMIZATION_RESULT |",
+            "| Requested max RDP FPS | $env:RDP_FRAME_RATE_RESULT |",
+            "| Bandwidth mode | $env:BANDWIDTH_MODE |",
+            "| Iran time zone | $env:TIMEZONE_RESULT |",
+            "| Wallpaper | $env:WALLPAPER_RESULT |",
+            "| Optional route | $env:ROUTE_RESULT |",
+            "| Session ends (UTC) | $($deadline.ToString('u')) |",
+            "| Tailscale setup | $([long]$env:TAILSCALE_READY_EPOCH - $start) seconds |",
+            "| RDP setup | $([long]$env:RDP_READY_EPOCH - [long]$env:TAILSCALE_READY_EPOCH) seconds |",
+            "| Total to connection details | $($now - $start) seconds |",
+            '| Network | Tailscale only; tailnet policy must allow access |', '',
+            'The runner and its files are temporary. Do not reboot it. Enable desktop backgrounds in your RDP client to see the wallpaper.'
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Write-Host "Connect using mstsc /v:$env:RDP_IP. See the summary for account setup status."
+      - name: Report installed tools
+        if: ${{ inputs.setup_tools }}
+        shell: pwsh
+        continue-on-error: true
         run: |
-          $ip = (& "C:\Program Files\Tailscale\tailscale.exe" ip -4).Trim()
-          $sshOk = [bool](Get-Service sshd -ErrorAction SilentlyContinue | Where-Object Status -eq Running)
-          Write-Host "=============================================="
-          Write-Host "  WINDOWS VPS ONLINE"
-          Write-Host "  Tailscale IP : $ip"
-          Write-Host "  Hostname     : $env:TS_HOSTNAME"
-          Write-Host "  Username     : $env:VPS_USER"
-          Write-Host "  Password     : $env:VPS_PASS"
-          Write-Host "  RDP          : ${ip}:3389"
-          if ($sshOk) { Write-Host "  SSH          : ssh $env:VPS_USER@$ip" }
-          Write-Host "  Online for   : $env:DURATION min"
-          Write-Host "=============================================="
-          $lines = @(
-            "## Windows VPS is online",
-            "",
-            "| | |",
-            "|---|---|",
-            "| Tailscale IP | ``$ip`` |",
-            "| Hostname | ``$env:TS_HOSTNAME`` |",
-            "| Username | ``$env:VPS_USER`` |",
-            "| Password | ``$env:VPS_PASS`` |",
-            "| RDP | ``${ip}:3389`` |"
-          )
-          if ($sshOk) { $lines += "| SSH | ``ssh $env:VPS_USER@$ip`` |" }
-          $lines += "| Online for | $env:DURATION min |"
-          $lines | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
-
-      - name: Keep alive
+          if (Get-Command python -ErrorAction SilentlyContinue) { python --version } else { Write-Host 'Python not found on PATH.' }
+          if (Get-Command java -ErrorAction SilentlyContinue) { java -version } else { Write-Host 'Java not found on PATH.' }
+          $global:LASTEXITCODE = 0
+      - name: Keep session alive, monitor, and recover
+        id: monitor
+        shell: pwsh
+        env:
+          RDP_IP: ${{ steps.rdp.outputs.tailscale_ip }}
         run: |
-          $end = (Get-Date).AddMinutes([int]$env:DURATION)
-          while ((Get-Date) -lt $end -and -not (Test-Path C:\stop)) {
-            Write-Host ("alive - {0:N0} min left" -f ($end - (Get-Date)).TotalMinutes)
-            Start-Sleep 60
+          $ErrorActionPreference = 'Continue'
+          $tsExe = 'C:\Program Files\Tailscale\tailscale.exe'
+          $deadline = [DateTimeOffset]::FromUnixTimeSeconds([long]$env:SESSION_END_EPOCH)
+          if ($deadline -le [DateTimeOffset]::UtcNow) { throw 'No session time remains; rerun the workflow.' }
+          $nextPathReport = [DateTimeOffset]::MinValue
+          $lastRecovery = [DateTimeOffset]::MinValue
+          $recoveryAttempts = 0
+          $rdpRecoveryAttempts = 0
+          $lastRdpRecovery = [DateTimeOffset]::MinValue
+          Write-Host "Connect to $env:RDP_IP. Estimated end: $($deadline.ToString('u'))."
+          while ([DateTimeOffset]::UtcNow -lt $deadline) {
+            $remaining = $deadline - [DateTimeOffset]::UtcNow
+            Write-Host ("Countdown: {0:D2}h {1:D2}m {2:D2}s remaining." -f [int][Math]::Floor($remaining.TotalHours), $remaining.Minutes, $remaining.Seconds)
+            $rdp = Get-Service -Name TermService -ErrorAction SilentlyContinue
+            $portListening = $null
+            try {
+              $portListening = @(Get-NetTCPConnection -LocalPort 3389 -State Listen -ErrorAction Stop).Count -gt 0
+            } catch {
+              if ($_.FullyQualifiedErrorId -like '*CmdletizationQuery_NotFound*') { $portListening = $false }
+              else { Write-Warning "Could not check the RDP listener: $($_.Exception.Message)" }
+            }
+            if (-not $rdp) { Write-Warning 'RDP service was not found.' }
+            if ($rdp -and ($rdp.Status -ne 'Running' -or $portListening -eq $false) -and
+                $rdpRecoveryAttempts -lt 3 -and ([DateTimeOffset]::UtcNow - $lastRdpRecovery).TotalMinutes -ge 2) {
+              $rdpRecoveryAttempts++; $lastRdpRecovery = [DateTimeOffset]::UtcNow
+              Write-Warning "RDP service or listener is down; attempting recovery ($rdpRecoveryAttempts/3)."
+              try {
+                if ($rdp.Status -eq 'Running') { Restart-Service -Name TermService -ErrorAction Stop }
+                else { Start-Service -Name TermService -ErrorAction Stop }
+              } catch { Write-Warning "RDP recovery failed: $($_.Exception.Message)" }
+            }
+            $tsService = Get-Service -Name Tailscale -ErrorAction SilentlyContinue
+            if ($tsService -and $tsService.Status -ne 'Running') {
+              Write-Warning 'Tailscale service stopped; attempting to start it.'
+              try { Start-Service -Name Tailscale -ErrorAction Stop } catch { Write-Warning "Tailscale service recovery failed: $($_.Exception.Message)" }
+            }
+            try {
+              $json = & $tsExe status --json 2>$null | Out-String
+              if ($LASTEXITCODE -ne 0 -or -not $json.Trim()) { throw 'Tailscale status unavailable' }
+              $state = $json | ConvertFrom-Json
+              if ($state.BackendState -eq 'Stopped' -and $recoveryAttempts -lt 3 -and ([DateTimeOffset]::UtcNow - $lastRecovery).TotalMinutes -ge 5) {
+                $recoveryAttempts++; $lastRecovery = [DateTimeOffset]::UtcNow
+                Write-Warning "Tailscale stopped; attempting reconnect ($recoveryAttempts/3)."
+                $null = & $tsExe up --timeout=20s 2>&1
+                if ($LASTEXITCODE -ne 0) { Write-Warning 'Reconnect failed; check Tailscale settings.' }
+              } elseif ($state.BackendState -eq 'NeedsLogin') {
+                Write-Warning 'Tailscale needs authentication; rerun with a valid key.'
+              }
+              if ([DateTimeOffset]::UtcNow -ge $nextPathReport) {
+                $lines = & $tsExe status --active 2>$null
+                $direct = @($lines | Where-Object { $_ -match 'active;\s*direct\b' }).Count
+                $relay = @($lines | Where-Object { $_ -match 'active;\s*(?:relay|peer-relay)\b' }).Count
+                if ($direct + $relay -eq 0) { Write-Host 'Connection path: no active peer; direct/relay not yet known.' }
+                else { Write-Host "Active Tailscale paths: direct=$direct, relayed=$relay (may include other peers)." }
+                $nextPathReport = [DateTimeOffset]::UtcNow.AddMinutes(5)
+              }
+            } catch { Write-Warning 'Tailscale health check unavailable; no device details were logged.' }
+            $seconds = [Math]::Min(60, [Math]::Ceiling(($deadline - [DateTimeOffset]::UtcNow).TotalSeconds))
+            if ($seconds -gt 0) { Start-Sleep -Seconds $seconds }
           }
-          Write-Host "Shutting down."
-
-      - name: Leave Tailscale
-        if: always()
-        run: '& "C:\Program Files\Tailscale\tailscale.exe" logout; exit 0'
+          Write-Host 'Session time elapsed.'
+          $global:LASTEXITCODE = 0
+      - name: Connection diagnostics on failure
+        if: ${{ failure() }}
+        shell: pwsh
+        continue-on-error: true
+        env:
+          PREFLIGHT_RESULT: ${{ steps.preflight.outcome }}
+          TAILSCALE_RESULT: ${{ steps.tailscale.outcome }}
+          TIMING_RESULT: ${{ steps.timing.outcome }}
+          RDP_RESULT: ${{ steps.rdp.outcome }}
+          PUBLISH_RESULT: ${{ steps.publish.outcome }}
+          MONITOR_RESULT: ${{ steps.monitor.outcome }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $stage = if ($env:RDP_SETUP_STAGE) { $env:RDP_SETUP_STAGE } else { 'Not reached' }
+          $hints = @()
+          if ($env:PREFLIGHT_RESULT -eq 'failure') { $hints += 'Check TAILSCALE_AUTHKEY, passwords, and keepalive_minutes.' }
+          if ($env:TAILSCALE_RESULT -eq 'failure') { $hints += 'Check the key, device authorization, tailnet policy, network, and action logs.' }
+          if ($env:RDP_RESULT -eq 'failure') { $hints += "RDP setup failed during: $stage. Check the step log, service, listener, and firewall." }
+          if ($env:TIMING_RESULT -eq 'failure' -or $env:PUBLISH_RESULT -eq 'failure') { $hints += 'Check the timing or summary step log and runner disk space.' }
+          if ($env:MONITOR_RESULT -eq 'failure') { $hints += 'Check the monitor step log.' }
+          if (-not $hints.Count) { $hints += 'Inspect the first failed step in the Actions log.' }
+          $summary = @('### RDP workflow failed', '', '| Check | Result |', '| --- | --- |',
+            "| Preflight | $env:PREFLIGHT_RESULT |", "| Tailscale action | $env:TAILSCALE_RESULT |",
+            "| Timing | $env:TIMING_RESULT |", "| RDP configuration | $env:RDP_RESULT |",
+            "| Last RDP setup stage | $stage |", "| Publish connection info | $env:PUBLISH_RESULT |",
+            "| Session monitor | $env:MONITOR_RESULT |", '', '#### What to check')
+          $summary += $hints | ForEach-Object { "- $_" }
+          try { $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          catch { Write-Warning 'Could not write failure summary.' }
+          Write-Host '--- Connection diagnostics (no passwords or auth keys) ---'
+          $hints | ForEach-Object { Write-Warning $_ }
+          Get-Service -Name TermService,Tailscale -ErrorAction SilentlyContinue | Format-Table Name,Status,StartType
+          $reg = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+          $tcp = "$reg\WinStations\RDP-Tcp"
+          Get-ItemProperty $reg -Name fDenyTSConnections -ErrorAction SilentlyContinue | Select-Object fDenyTSConnections | Format-List
+          Get-ItemProperty $tcp -Name UserAuthentication -ErrorAction SilentlyContinue | Select-Object UserAuthentication | Format-List
+          Get-NetTCPConnection -LocalPort 3389 -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,State | Format-Table
+          Get-NetFirewallRule -DisplayName 'Cloud RDP * 3389' -ErrorAction SilentlyContinue | Select-Object DisplayName,Enabled,Action,Direction | Format-Table
+          $tsExe = 'C:\Program Files\Tailscale\tailscale.exe'
+          if (Test-Path $tsExe) {
+            try {
+              $raw = & $tsExe status --json 2>$null | Out-String
+              if ($LASTEXITCODE -eq 0 -and $raw.Trim()) {
+                $status = $raw | ConvertFrom-Json
+                Write-Host "Tailscale backend state: $($status.BackendState)"
+              } else { Write-Warning 'Tailscale status is unavailable.' }
+            } catch { Write-Warning 'Could not parse Tailscale status.' }
+          }
+          $global:LASTEXITCODE = 0
